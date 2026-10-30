@@ -173,6 +173,7 @@ def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
+        "message_thread_id": 119
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
