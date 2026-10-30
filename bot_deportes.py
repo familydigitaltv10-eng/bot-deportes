@@ -39,38 +39,76 @@ def registrar_envio_hoy(fecha_str):
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
         f.write(fecha_str)
 
+def encontrar_fila_completa(nodo_hora):
+    """Sube por el árbol HTML hasta encontrar la fila entera que incluye partido y canal."""
+    # 1. En Marca cada partido suele ser un elemento de lista <li>, <tr> o <article>
+    fila_lista = nodo_hora.find_parent(["li", "tr", "article"])
+    if fila_lista:
+        partes = [t.strip() for t in fila_lista.stripped_strings if t.strip()]
+        if len(partes) <= 12:
+            return partes
+
+    # 2. Si está hecho con bloques <div> anidados, subimos hasta que contenga al menos 3 datos
+    actual = nodo_hora.parent
+    mejor = [t.strip() for t in actual.stripped_strings if t.strip()] if actual else []
+    
+    for _ in range(5):
+        if not actual:
+            break
+        partes = [t.strip() for t in actual.stripped_strings if t.strip()]
+        if 3 <= len(partes) <= 10:
+            return partes
+        if len(partes) > 10:
+            break
+        mejor = partes
+        actual = actual.parent
+
+    return mejor
+
 def extraer_eventos_de_nodo(contenedor):
     eventos = []
     patron_hora = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
     
     for nodo_hora in contenedor.find_all(string=patron_hora):
         hora = nodo_hora.strip()
-        fila = nodo_hora.find_parent(["li", "tr", "article", "div"])
-        if not fila:
-            continue
-            
-        textos = [t.strip() for t in fila.stripped_strings if t.strip() and t.strip() != hora]
+        partes = encontrar_fila_completa(nodo_hora)
+        
+        # Filtramos la hora y posibles duplicados manteniendo el orden
+        textos = []
+        for p in partes:
+            if p != hora and p not in textos:
+                textos.append(p)
+                
         if not textos:
             continue
 
-        deporte_comp = textos[0]
+        deporte = textos[0]
         icono = obtener_icono(" ".join(textos))
         
-        if len(textos) >= 3:
-            evento_principal = " - ".join(textos[1:-1])
+        if len(textos) >= 4:
+            competicion = textos[1]
+            partido = " - ".join(textos[2:-1])
             canal = textos[-1]
             formato = (
-                f"🕒 <b>{hora}</b> | {icono} {deporte_comp}\n"
-                f"🔹 <b>{evento_principal}</b>\n"
+                f"🕒 <b>{hora}</b> | {icono} {deporte} ({competicion})\n"
+                f"⚔️ <b>{partido}</b>\n"
+                f"📺 <i>{canal}</i>"
+            )
+        elif len(textos) == 3:
+            partido = textos[1]
+            canal = textos[2]
+            formato = (
+                f"🕒 <b>{hora}</b> | {icono} {deporte}\n"
+                f"⚔️ <b>{partido}</b>\n"
                 f"📺 <i>{canal}</i>"
             )
         elif len(textos) == 2:
             formato = (
-                f"🕒 <b>{hora}</b> | {icono} <b>{textos[0]}</b>\n"
-                f"📺 <i>{textos[1]}</i>"
+                f"🕒 <b>{hora}</b> | {icono} {deporte}\n"
+                f"⚔️ <b>{textos[1]}</b>"
             )
         else:
-            formato = f"🕒 <b>{hora}</b> | {icono} {textos[0]}"
+            formato = f"🕒 <b>{hora}</b> | {icono} {deporte}"
 
         if formato not in eventos:
             eventos.append(formato)
@@ -108,7 +146,6 @@ def obtener_agenda_si_disponible(ahora):
             if eventos:
                 return eventos
 
-    # Respaldo: extraer el primer bloque diario disponible en la web
     if bloques_dia:
         return extraer_eventos_de_nodo(bloques_dia[0])
 
@@ -165,4 +202,4 @@ if __name__ == "__main__":
         print("Envío completado y registrado.")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-      
+        
