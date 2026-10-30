@@ -40,15 +40,12 @@ def registrar_envio_hoy(fecha_str):
         f.write(fecha_str)
 
 def encontrar_fila_completa(nodo_hora):
-    """Sube por el árbol HTML hasta encontrar la fila entera que incluye partido y canal."""
-    # 1. En Marca cada partido suele ser un elemento de lista <li>, <tr> o <article>
     fila_lista = nodo_hora.find_parent(["li", "tr", "article"])
     if fila_lista:
         partes = [t.strip() for t in fila_lista.stripped_strings if t.strip()]
         if len(partes) <= 12:
             return partes
 
-    # 2. Si está hecho con bloques <div> anidados, subimos hasta que contenga al menos 3 datos
     actual = nodo_hora.parent
     mejor = [t.strip() for t in actual.stripped_strings if t.strip()] if actual else []
     
@@ -73,7 +70,6 @@ def extraer_eventos_de_nodo(contenedor):
         hora = nodo_hora.strip()
         partes = encontrar_fila_completa(nodo_hora)
         
-        # Filtramos la hora y posibles duplicados manteniendo el orden
         textos = []
         for p in partes:
             if p != hora and p not in textos:
@@ -171,23 +167,15 @@ def enviar_agenda_telegram(eventos, fecha_mostrar):
         subtitulo = f"📄 <i>Parte {i} de {total}</i>\n" if total > 1 else ""
         mensaje_final = cabecera_base + subtitulo + separador + bloque
         _post_telegram(mensaje_final)
-        
+
 def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
-        "message_thread_id": 5699708,  # <--- Sustituye el 42 por el número exacto de tu tema (sin comillas, solo el número)
+        "message_thread_id": 12345,  # <--- Pon aquí el número de tu tema (o bórralo si quieres que vaya al general)
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
-    }
-    r = requests.post(url_api, json=payload, timeout=15)
-    r.raise_for_status()
-    
-    }
-    r = requests.post(url_api, json=payload, timeout=15)
-    r.raise_for_status()
-    
     }
     r = requests.post(url_api, json=payload, timeout=15)
     r.raise_for_status()
@@ -211,4 +199,4 @@ if __name__ == "__main__":
         print("Envío completado y registrado.")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-        
+    
