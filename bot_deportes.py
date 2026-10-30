@@ -1,3 +1,5 @@
+
+        
 import os
 import re
 import sys
@@ -11,7 +13,9 @@ CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 URL_MARCA = "https://www.marca.com/programacion-tv.html"
 ARCHIVO_CONTROL = "ultimo_envio.txt"
 
-DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", 
+         "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
 
 ICONOS_DEPORTE = {
     "fútbol": "⚽", "futbol": "⚽", "laliga": "⚽", "champions": "⚽", "premier": "⚽",
@@ -27,7 +31,7 @@ def obtener_icono(texto_deporte):
     for clave, icono in ICONOS_DEPORTE.items():
         if clave in texto_limpio:
             return icono
-    return "🏅"
+    return "🏆"
 
 def ya_enviado_hoy(fecha_str):
     if os.path.exists(ARCHIVO_CONTROL):
@@ -86,25 +90,29 @@ def extraer_eventos_de_nodo(contenedor):
             partido = " - ".join(textos[2:-1])
             canal = textos[-1]
             formato = (
-                f"🕒 <b>{hora}</b> | {icono} {deporte} ({competicion})\n"
-                f"⚔️ <b>{partido}</b>\n"
-                f"📺 <i>{canal}</i>"
+                f"{icono} {deporte} - {hora}\n"
+                f"🏆 {competicion}\n"
+                f"🆚 {partido}\n"
+                f"🖥 {canal}"
             )
         elif len(textos) == 3:
             partido = textos[1]
             canal = textos[2]
             formato = (
-                f"🕒 <b>{hora}</b> | {icono} {deporte}\n"
-                f"⚔️ <b>{partido}</b>\n"
-                f"📺 <i>{canal}</i>"
+                f"{icono} {deporte} - {hora}\n"
+                f"🏆 General\n"
+                f"🆚 {partido}\n"
+                f"🖥 {canal}"
             )
         elif len(textos) == 2:
             formato = (
-                f"🕒 <b>{hora}</b> | {icono} {deporte}\n"
-                f"⚔️ <b>{textos[1]}</b>"
+                f"{icono} {deporte} - {hora}\n"
+                f"🏆 General\n"
+                f"🆚 {textos[1]}\n"
+                f"🖥 Por confirmar"
             )
         else:
-            formato = f"🕒 <b>{hora}</b> | {icono} {deporte}"
+            formato = f"{icono} {deporte} - {hora}"
 
         if formato not in eventos:
             eventos.append(formato)
@@ -117,13 +125,12 @@ def obtener_agenda_si_disponible(ahora):
         "Accept-Language": "es-ES,es;q=0.9",
         "Cache-Control": "no-cache"
     }
-    # Timeout estricto de 10 segundos para que nunca se quede colgado
     respuesta = requests.get(URL_MARCA, headers=headers, timeout=10)
     respuesta.raise_for_status()
     soup = BeautifulSoup(respuesta.text, "html.parser")
 
     dia_num = str(ahora.day)
-    dia_nombre = DIAS_SEMANA[ahora.weekday()]
+    dia_nombre = DIAS_SEMANA[ahora.weekday()].lower()
     
     bloques_dia = soup.select(".auto-items .content-item, .schedule-day, section.day, .dia-programacion")
     
@@ -148,32 +155,35 @@ def obtener_agenda_si_disponible(ahora):
 
     return extraer_eventos_de_nodo(soup)
 
-def enviar_agenda_telegram(eventos, fecha_mostrar):
-    cabecera_base = f"📅 <b>AGENDA DEPORTIVA DEL DÍA ({fecha_mostrar})</b>\n🌐 <i>Todos los deportes · Marca TV</i>\n"
-    separador = "━━━━━━━━━━━━━━━━━━\n\n"
+def enviar_agenda_telegram(eventos, ahora):
+    nombre_dia = DIAS_SEMANA[ahora.weekday()]
+    nombre_mes = MESES[ahora.month - 1]
+    
+    cabecera = f"📆 {nombre_dia} {ahora.day} de {nombre_mes} de {ahora.year}\n\n🏆 Número total de eventos hoy: {len(eventos)}\n\n"
+    pie = "\n\nFuente: MARCA.com"
 
     bloques = []
     actual = ""
     for ev in eventos:
-        if len(actual) + len(ev) + 2 > 3700:
-            bloques.append(actual)
-            actual = ev + "\n\n"
+        bloque_evento = ev + "\n\n"
+        if len(actual) + len(bloque_evento) + len(cabecera) + len(pie) > 3800:
+            bloques.append(actual.strip())
+            actual = bloque_evento
         else:
-            actual += ev + "\n\n"
+            actual += bloque_evento
     if actual.strip():
-        bloques.append(actual)
+        bloques.append(actual.strip())
 
     total = len(bloques)
     for i, bloque in enumerate(bloques, start=1):
-        subtitulo = f"📄 <i>Parte {i} de {total}</i>\n" if total > 1 else ""
-        mensaje_final = cabecera_base + subtitulo + separador + bloque
+        subtitulo = f"<i>(Parte {i} de {total})</i>\n\n" if total > 1 else ""
+        mensaje_final = cabecera + subtitulo + bloque + pie
         _post_telegram(mensaje_final)
 
 def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
-        "message_thread_id": 119,
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
@@ -197,7 +207,7 @@ if __name__ == "__main__":
 
     if eventos_hoy:
         print(f"¡Agenda encontrada con {len(eventos_hoy)} eventos! Enviando a Telegram...")
-        enviar_agenda_telegram(eventos_hoy, fecha_mostrar)
+        enviar_agenda_telegram(eventos_hoy, ahora_espana)
         registrar_envio_hoy(fecha_control)
         print("¡Envío completado con éxito!")
     else:
