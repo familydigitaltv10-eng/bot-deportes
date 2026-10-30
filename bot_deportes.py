@@ -172,13 +172,15 @@ def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
-        "message_thread_id": 5699708,
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
     r = requests.post(url_api, json=payload, timeout=15)
+    if r.status_code != 200:
+        print(f"ERROR DE TELEGRAM: {r.text}")
     r.raise_for_status()
+    
 
 if __name__ == "__main__":
     ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
