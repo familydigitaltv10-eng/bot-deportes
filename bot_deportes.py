@@ -171,14 +171,23 @@ def enviar_agenda_telegram(eventos, fecha_mostrar):
         subtitulo = f"📄 <i>Parte {i} de {total}</i>\n" if total > 1 else ""
         mensaje_final = cabecera_base + subtitulo + separador + bloque
         _post_telegram(mensaje_final)
-
+        
 def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
+        "message_thread_id": 5699708,  # <--- Sustituye el 42 por el número exacto de tu tema (sin comillas, solo el número)
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
+    }
+    r = requests.post(url_api, json=payload, timeout=15)
+    r.raise_for_status()
+    
+    }
+    r = requests.post(url_api, json=payload, timeout=15)
+    r.raise_for_status()
+    
     }
     r = requests.post(url_api, json=payload, timeout=15)
     r.raise_for_status()
