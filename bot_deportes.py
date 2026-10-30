@@ -117,7 +117,8 @@ def obtener_agenda_si_disponible(ahora):
         "Accept-Language": "es-ES,es;q=0.9",
         "Cache-Control": "no-cache"
     }
-    respuesta = requests.get(URL_MARCA, headers=headers, timeout=15)
+    # Timeout estricto de 10 segundos para que nunca se quede colgado
+    respuesta = requests.get(URL_MARCA, headers=headers, timeout=10)
     respuesta.raise_for_status()
     soup = BeautifulSoup(respuesta.text, "html.parser")
 
@@ -176,11 +177,10 @@ def _post_telegram(texto):
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
-    r = requests.post(url_api, json=payload, timeout=15)
+    r = requests.post(url_api, json=payload, timeout=10)
     if r.status_code != 200:
-        print(f"ERROR DE TELEGRAM: {r.text}")
+        print(f"❌ ERROR DE TELEGRAM [Código {r.status_code}]: {r.text}")
     r.raise_for_status()
-    
 
 if __name__ == "__main__":
     ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
@@ -198,7 +198,7 @@ if __name__ == "__main__":
         print(f"¡Agenda encontrada con {len(eventos_hoy)} eventos! Enviando a Telegram...")
         enviar_agenda_telegram(eventos_hoy, fecha_mostrar)
         registrar_envio_hoy(fecha_control)
-        print("Envío completado y registrado.")
+        print("¡Envío completado con éxito!")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-    
+        
