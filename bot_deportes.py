@@ -172,7 +172,7 @@ def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
-        "message_thread_id": 12345,  # <--- Pon aquí el número de tu tema (o bórralo si quieres que vaya al general)
+        "message_thread_id": 5699708,  # <--- Pon aquí el número de tu tema (o bórralo si quieres que vaya al general)
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
