@@ -159,7 +159,12 @@ def enviar_agenda_telegram(eventos, ahora):
     nombre_dia = DIAS_SEMANA[ahora.weekday()]
     nombre_mes = MESES[ahora.month - 1]
     
-    cabecera = f"📆 {nombre_dia} {ahora.day} de {nombre_mes} de {ahora.year}\n\n🏆 Número total de eventos hoy: {len(eventos)}\n\n"
+    cabecera = (
+        f"📺 <b>Agenda deportiva</b>\n"
+        f"⭐ <b>(Butaca VIP)</b>\n\n"
+        f"📆 {nombre_dia} {ahora.day} de {nombre_mes} de {ahora.year}\n"
+        f"🏆 Número total de eventos hoy: {len(eventos)}\n\n"
+    )
     pie = "\n\nFuente: MARCA.com"
 
     bloques = []
@@ -184,7 +189,6 @@ def _post_telegram(texto):
     url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
-            "message_thread_id": 119,
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
@@ -213,4 +217,4 @@ if __name__ == "__main__":
         print("¡Envío completado con éxito!")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-        
+            
