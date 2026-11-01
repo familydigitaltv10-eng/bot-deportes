@@ -1,4 +1,3 @@
-
 import os
 import sys
 import requests
@@ -14,7 +13,7 @@ MENSAJE = """
 🕒 <b>Horario de atención:</b>
 • Lunes a Viernes - 9h a 20h
 
-⚠️ <b>¡No esperen al último momento!</b> ‼️
+⚠️ <b>No esperen al último momento</b> ‼️
 
 📲 <b>Contacto:</b>
 
@@ -25,12 +24,20 @@ MENSAJE = """
 https://wa.me/34610364892
 """
 
-def borrar_mensaje_anterior():
+def limpiar_mensaje_anterior():
     if os.path.exists(ARCHIVO_ID):
         with open(ARCHIVO_ID, "r") as f:
             old_msg_id = f.read().strip()
         
         if old_msg_id.isdigit():
+            # 1. Desfijar el mensaje anterior por seguridad
+            url_unpin = f"https://api.telegram.org/bot{TOKEN}/unpinChatMessage"
+            requests.post(url_unpin, json={
+                "chat_id": CHAT_ID,
+                "message_id": int(old_msg_id)
+            }, timeout=15)
+
+            # 2. Eliminar el mensaje anterior
             url_delete = f"https://api.telegram.org/bot{TOKEN}/deleteMessage"
             res = requests.post(url_delete, json={
                 "chat_id": CHAT_ID,
@@ -40,17 +47,15 @@ def borrar_mensaje_anterior():
             if res.status_code == 200:
                 print(f"🗑️ Mensaje anterior ({old_msg_id}) eliminado correctamente.")
             else:
-                print(f"ℹ️ No se pudo borrar el mensaje anterior ({old_msg_id}): {res.text}")
+                print(f"ℹ️ Mensaje anterior ({old_msg_id}) desfijado (no se pudo borrar: {res.text})")
 
 def enviar_y_fijar():
     if not TOKEN:
         print("❌ Error: No se encontró el secret TELEGRAM_TOKEN.")
         sys.exit(1)
 
-    # 1. Borra el mensaje anterior (el que se coló en el otro tema)
-    borrar_mensaje_anterior()
+    limpiar_mensaje_anterior()
 
-    # 2. Envía el nuevo mensaje al tema 585
     url_send = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload_send = {
         "chat_id": CHAT_ID,
@@ -68,11 +73,9 @@ def enviar_y_fijar():
     nuevo_msg_id = res_send.json()["result"]["message_id"]
     print(f"✅ Nuevo mensaje enviado con éxito al tema {TOPIC_ID} (ID: {nuevo_msg_id}).")
 
-    # 3. Guarda el ID para borrarlo el próximo lunes
     with open(ARCHIVO_ID, "w") as f:
         f.write(str(nuevo_msg_id))
 
-    # 4. Fija el mensaje en el tema
     url_pin = f"https://api.telegram.org/bot{TOKEN}/pinChatMessage"
     payload_pin = {
         "chat_id": CHAT_ID,
