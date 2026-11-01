@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import json
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
@@ -14,6 +15,7 @@ ID_TEMA = 119
 
 URL_MARCA = "https://www.marca.com/programacion-tv.html"
 ARCHIVO_CONTROL = "ultimo_envio.txt"
+ARCHIVO_IDS_SEMANA = "mensajes_semana.json"
 
 DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", 
@@ -44,6 +46,54 @@ def ya_enviado_hoy(fecha_str):
 def registrar_envio_hoy(fecha_str):
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
         f.write(fecha_str)
+
+# --- FUNCIONES NUEVAS PARA GUARDAR Y BORRAR LOS LUNES ---
+def cargar_ids_semana():
+    if os.path.exists(ARCHIVO_IDS_SEMANA):
+        try:
+            with open(ARCHIVO_IDS_SEMANA, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+def guardar_ids_semana(lista_ids):
+    with open(ARCHIVO_IDS_SEMANA, "w", encoding="utf-8") as f:
+        json.dump(lista_ids, f)
+
+def apuntar_id_mensaje(nuevo_id):
+    ids = cargar_ids_semana()
+    if nuevo_id not in ids:
+        ids.append(nuevo_id)
+        guardar_ids_semana(ids)
+
+def limpiar_tema_si_es_lunes(ahora):
+    # 0 significa Lunes. Si hoy NO es lunes, no hace nada.
+    if ahora.weekday() != 0:
+        return
+
+    ids_a_borrar = cargar_ids_semana()
+    if not ids_a_borrar:
+        print("Es lunes, pero no hay mensajes acumulados en la lista para borrar.")
+        return
+
+    print(f"🧹 Es lunes: Borrando {len(ids_a_borrar)} mensajes acumulados de la semana anterior...")
+    url_delete = f"https://api.telegram.org/bot{TOKEN}/deleteMessages"
+
+    for i in range(0, len(ids_a_borrar), 100):
+        bloque = ids_a_borrar[i:i + 100]
+        try:
+            r = requests.post(url_delete, json={
+                "chat_id": CHAT_ID,
+                "message_ids": bloque
+            }, timeout=10)
+            print(f"Resultado de borrado del bloque: {r.text}")
+        except Exception as e:
+            print(f"⚠️ Error al intentar borrar bloque de mensajes: {e}")
+
+    # Vaciamos la lista para empezar la semana limpia
+    guardar_ids_semana([])
+# --------------------------------------------------------
 
 def encontrar_fila_completa(nodo_hora):
     fila_lista = nodo_hora.find_parent(["li", "tr", "article"])
@@ -209,6 +259,13 @@ def _post_telegram(texto):
         print(f"❌ ERROR DE TELEGRAM [Código {r.status_code}]: {r.text}")
     r.raise_for_status()
 
+    # Guardamos el ID del mensaje recién enviado para poder borrarlo el próximo lunes
+    datos_respuesta = r.json()
+    if datos_respuesta.get("ok"):
+        id_enviado = datos_respuesta["result"]["message_id"]
+        apuntar_id_mensaje(id_enviado)
+        print(f"📝 ID de mensaje registrado para limpieza semanal: {id_enviado}")
+
 if __name__ == "__main__":
     ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
     fecha_control = ahora_espana.strftime("%Y-%m-%d")
@@ -222,7 +279,10 @@ if __name__ == "__main__":
     eventos_hoy = obtener_agenda_si_disponible(ahora_espana)
 
     if eventos_hoy:
-        print(f"¡Agenda encontrada con {len(eventos_hoy)} eventos! Enviando a Telegram...")
+        print(f"¡Agenda encontrada con {len(eventos_hoy)} eventos! Preparando envío a Telegram...")
+        # 1. Si hoy es lunes, borra primero todos los mensajes acumulados de la semana pasada
+        limpiar_tema_si_es_lunes(ahora_espana)
+        # 2. Envía los nuevos mensajes del día y apunta sus IDs
         enviar_agenda_telegram(eventos_hoy, ahora_espana)
         registrar_envio_hoy(fecha_control)
         print("¡Envío completado con éxito!")
