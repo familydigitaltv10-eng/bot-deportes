@@ -1,0 +1,39 @@
+name: Mensaje Semanal Lunes 12h
+
+on:
+  schedule:
+    # Todos los lunes a las 11:00 UTC (12:00h en España peninsular)
+    - cron: '0 11 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  enviar_mensaje:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar requests
+        run: pip install requests
+
+      - name: Ejecutar script de envío y fijado
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        run: python mensaje_semanal.py
+
+      - name: Guardar ID del mensaje para la próxima semana
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add ultimo_mensaje_id.txt
+          git diff --staged --quiet || git commit -m "Actualizar ID del mensaje semanal fijado"
+          git push
+          
