@@ -34,11 +34,11 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bot_deportes.py
 
-      - name: Guardar registro de fecha enviada
+      - name: Guardar registro de fecha enviada e IDs de la semana
         run: |
           git config --local user.email "bot@deportes.local"
           git config --local user.name "Bot Deportes"
-          git add ultimo_envio.txt
-          git diff --staged --quiet || git commit -m "Actualizar fecha de último envío"
+          git add ultimo_envio.txt mensajes_semana.json
+          git diff --staged --quiet || git commit -m "Actualizar fecha e IDs de la semana"
           git push
           
