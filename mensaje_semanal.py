@@ -1,10 +1,11 @@
+
 import os
 import sys
 import requests
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = "-1003017550533"
-TOPIC_ID = 119
+TOPIC_ID = 585
 ARCHIVO_ID = "ultimo_mensaje_id.txt"
 
 MENSAJE = """
@@ -18,10 +19,10 @@ MENSAJE = """
 📲 <b>Contacto:</b>
 
 • <b>Telegram:</b>
-👉 @SerDiOn_Service
+@SerDiOn_Service
 
 • <b>WhatsApp:</b>
-👉 https://wa.me/34610364892
+https://wa.me/34610364892
 """
 
 def borrar_mensaje_anterior():
@@ -46,8 +47,10 @@ def enviar_y_fijar():
         print("❌ Error: No se encontró el secret TELEGRAM_TOKEN.")
         sys.exit(1)
 
+    # 1. Borra el mensaje anterior (el que se coló en el otro tema)
     borrar_mensaje_anterior()
 
+    # 2. Envía el nuevo mensaje al tema 585
     url_send = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload_send = {
         "chat_id": CHAT_ID,
@@ -63,11 +66,13 @@ def enviar_y_fijar():
         sys.exit(1)
 
     nuevo_msg_id = res_send.json()["result"]["message_id"]
-    print(f"✅ Nuevo mensaje enviado con éxito (ID: {nuevo_msg_id}).")
+    print(f"✅ Nuevo mensaje enviado con éxito al tema {TOPIC_ID} (ID: {nuevo_msg_id}).")
 
+    # 3. Guarda el ID para borrarlo el próximo lunes
     with open(ARCHIVO_ID, "w") as f:
         f.write(str(nuevo_msg_id))
 
+    # 4. Fija el mensaje en el tema
     url_pin = f"https://api.telegram.org/bot{TOKEN}/pinChatMessage"
     payload_pin = {
         "chat_id": CHAT_ID,
@@ -82,4 +87,4 @@ def enviar_y_fijar():
 
 if __name__ == "__main__":
     enviar_y_fijar()
-  
+    
