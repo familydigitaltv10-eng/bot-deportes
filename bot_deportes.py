@@ -8,7 +8,10 @@ from zoneinfo import ZoneInfo
 
 TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+# ID exacto de tu tema sacado de tu enlace (https://t.me/c/3017550533/119)
 ID_TEMA = 119
+
 URL_MARCA = "https://www.marca.com/programacion-tv.html"
 ARCHIVO_CONTROL = "ultimo_envio.txt"
 
@@ -159,8 +162,7 @@ def enviar_agenda_telegram(eventos, ahora):
     nombre_mes = MESES[ahora.month - 1]
     
     cabecera = (
-        f"📺 <b>Agenda deportiva</b>\n"
-        f"⭐ <b>(Butaca VIP)</b>\n\n"
+        f"📺 <b>AGENDA DEPORTIVA</b>\n\n"
         f"📆 {nombre_dia} {ahora.day} de {nombre_mes} de {ahora.year}\n"
         f"🏆 Número total de eventos hoy: {len(eventos)}\n\n"
     )
@@ -192,7 +194,17 @@ def _post_telegram(texto):
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
+    
+    if ID_TEMA and int(ID_TEMA) > 1:
+        payload["message_thread_id"] = int(ID_TEMA)
+
     r = requests.post(url_api, json=payload, timeout=10)
+    
+    if r.status_code != 200 and "message_thread_id" in payload:
+        print(f"⚠️ El ID_TEMA {ID_TEMA} dio error ({r.text}). Enviando al tema General por seguridad...")
+        payload.pop("message_thread_id", None)
+        r = requests.post(url_api, json=payload, timeout=10)
+
     if r.status_code != 200:
         print(f"❌ ERROR DE TELEGRAM [Código {r.status_code}]: {r.text}")
     r.raise_for_status()
@@ -216,4 +228,4 @@ if __name__ == "__main__":
         print("¡Envío completado con éxito!")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-            
+             
