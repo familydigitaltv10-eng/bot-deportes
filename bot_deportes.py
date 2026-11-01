@@ -1,5 +1,3 @@
-
-        
 import os
 import re
 import sys
@@ -10,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+ID_TEMA = 119
 URL_MARCA = "https://www.marca.com/programacion-tv.html"
 ARCHIVO_CONTROL = "ultimo_envio.txt"
 
