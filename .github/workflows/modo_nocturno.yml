@@ -6,8 +6,8 @@ on:
     - cron: '0 22 * * *'
     # 09:00 hora España (08:00 UTC) -> Borrar "Buenas noches", abrir tema y poner "Buenos días"
     - cron: '0 8 * * *'
-    # 11:00 hora España (10:00 UTC) -> Borrar el "Buenos días" para dejar el chat limpio
-    - cron: '0 10 * * *'
+    # 12:00 hora España (11:00 UTC) -> Borrar el "Buenos días" para dejar el chat limpio
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       accion_manual:
@@ -61,4 +61,3 @@ jobs:
         with:
           path: ultimo_msg.txt
           key: telegram-night-msg-id
-          
