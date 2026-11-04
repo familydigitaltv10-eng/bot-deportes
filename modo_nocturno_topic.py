@@ -1,3 +1,4 @@
+
 import os
 import sys
 import time
@@ -29,7 +30,7 @@ def borrar_mensaje(msg_id):
     except Exception as e:
         print(f"No se pudo borrar el mensaje {msg_id}: {e}")
 
-# 1. Borrar mensaje anterior si existe
+# 1. Borrar mensaje anterior si existe (aquí es donde se borra el "Buenos días" a las 12h)
 if os.path.exists(ARCHIVO_ID):
     with open(ARCHIVO_ID, "r") as f:
         id_anterior = f.read().strip()
@@ -39,7 +40,7 @@ if os.path.exists(ARCHIVO_ID):
         f.write("0")
 
 if accion == "limpiar":
-    print("Limpieza completada.")
+    print("Limpieza completada: mensaje de Buenos días eliminado.")
     sys.exit(0)
 
 # 2. Textos según la acción
@@ -54,9 +55,8 @@ else:
         "🔓 El tema vuelve a estar abierto y operativo. ¡Que tengáis un gran día!"
     )
 
-# 3. Ejecutar acción en Telegram según sea tema general (restringir chat) o foro
+# 3. Ejecutar acción en Telegram
 if es_general:
-    # Para el tema General o grupos estándar, usamos los permisos globales del chat
     permisos = {
         "can_send_messages": (accion == "abrir"),
         "can_send_audios": (accion == "abrir"),
@@ -69,7 +69,6 @@ if es_general:
     resp = requests.post(f"{base_url}/setChatPermissions", json={"chat_id": CHAT_ID, "permissions": permisos}, timeout=15)
     resp.raise_for_status()
 else:
-    # Para temas específicos de foro
     metodo = "closeForumTopic" if accion == "cerrar" else "reopenForumTopic"
     payload_topic = {"chat_id": CHAT_ID, "message_thread_id": thread_id}
     resp = requests.post(f"{base_url}/{metodo}", json=payload_topic, timeout=15)
@@ -92,11 +91,10 @@ resp_msg.raise_for_status()
 
 msg_id_actual = resp_msg.json()["result"]["message_id"]
 
-# Si no es general, borramos el aviso gris del sistema (-1)
 if not es_general:
     borrar_mensaje(msg_id_actual - 1)
 
-# 5. Guardar ID actual
+# 5. Guardar ID actual para que se borre en el siguiente evento (a las 12h o a las 23h)
 with open(ARCHIVO_ID, "w") as f:
     f.write(str(msg_id_actual))
 
