@@ -13,6 +13,9 @@ try:
 except ValueError:
     thread_id = 1
 
+# Si es el tema 1 (General), no enviamos message_thread_id para evitar el error de Telegram
+es_general = (thread_id == 1)
+
 def generar_y_enviar_cartel(tipo):
     ancho, alto = 1080, 1920
     
@@ -51,16 +54,18 @@ def generar_y_enviar_cartel(tipo):
     
     payload = {
         "chat_id": CHAT_ID,
-        "message_thread_id": thread_id,
         "caption": caption,
         "parse_mode": "HTML"
     }
     
+    # Solo añadimos el hilo si no es el chat general (ID != 1)
+    if not es_general:
+        payload["message_thread_id"] = thread_id
+
     with open(nombre_archivo, "rb") as foto:
         files = {"photo": foto}
         resp = requests.post(url, data=payload, files=files, timeout=30)
         
-        # Si hay error, imprimimos el motivo exacto que da Telegram en los logs
         if not resp.ok:
             print(f"Error de Telegram: {resp.text}")
             
