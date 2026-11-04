@@ -1,7 +1,7 @@
 import os
 import sys
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
@@ -22,9 +22,9 @@ def generar_y_enviar_cartel(tipo):
         color_acento = (240, 180, 40) # Dorado clásico
         nombre_archivo = "cartel_champions.png"
         caption = (
-            "🏆 *¡LLEGA LA UEFA CHAMPIONS LEAGUE!*\n\n"
+            "🏆 <b>¡LLEGA LA UEFA CHAMPIONS LEAGUE!</b>\n\n"
             "⚽ Consulta los partidazos de la jornada y vive la emoción al máximo con la mejor calidad.\n\n"
-            "📲 *Contacto y activaciones:*\n"
+            "📲 <b>Contacto y activaciones:</b>\n"
             "• Telegram: @SerDiOn_Service\n"
             "• WhatsApp: +34 610 36 48 92"
         )
@@ -33,9 +33,9 @@ def generar_y_enviar_cartel(tipo):
         color_acento = (220, 20, 60)  # Rojo/granate dinámico
         nombre_archivo = "cartel_liga.png"
         caption = (
-            "⚽ *PREVIA DE LA JORNADA - LALIGA EA SPORTS*\n\n"
+            "⚽ <b>PREVIA DE LA JORNADA - LALIGA EA SPORTS</b>\n\n"
             "📺 Disfruta de todos los encuentros del fin de semana con la mejor calidad y sin cortes.\n\n"
-            "📲 *Contacto y activaciones:*\n"
+            "📲 <b>Contacto y activaciones:</b>\n"
             "• Telegram: @SerDiOn_Service\n"
             "• WhatsApp: +34 610 36 48 92"
         )
@@ -49,14 +49,14 @@ def generar_y_enviar_cartel(tipo):
 
     imagen.save(nombre_archivo)
 
-    # Enviar la foto a Telegram
+    # Enviar la foto a Telegram usando HTML
     url = f"{base_url}/sendPhoto"
     with open(nombre_archivo, "rb") as foto:
         payload = {
             "chat_id": CHAT_ID,
             "message_thread_id": thread_id,
             "caption": caption,
-            "parse_mode": "Markdown"
+            "parse_mode": "HTML"
         }
         files = {"photo": foto}
         resp = requests.post(url, data=payload, files=files, timeout=30)
@@ -67,4 +67,4 @@ def generar_y_enviar_cartel(tipo):
 if __name__ == "__main__":
     competicion = sys.argv[1] if len(sys.argv) > 1 else "liga"
     generar_y_enviar_cartel(competicion)
-  
+    
