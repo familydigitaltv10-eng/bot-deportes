@@ -43,23 +43,27 @@ def generar_y_enviar_cartel(tipo):
     # Crear imagen base
     imagen = Image.new("RGB", (ancho, alto), color=color_fondo)
     draw = ImageDraw.Draw(imagen)
-    
-    # Marco decorativo con el color de acento
     draw.rectangle([40, 40, ancho - 40, alto - 40], outline=color_acento, width=4)
-
     imagen.save(nombre_archivo)
 
-    # Enviar la foto a Telegram usando HTML
+    # Enviar la foto a Telegram
     url = f"{base_url}/sendPhoto"
+    
+    payload = {
+        "chat_id": CHAT_ID,
+        "message_thread_id": thread_id,
+        "caption": caption,
+        "parse_mode": "HTML"
+    }
+    
     with open(nombre_archivo, "rb") as foto:
-        payload = {
-            "chat_id": CHAT_ID,
-            "message_thread_id": thread_id,
-            "caption": caption,
-            "parse_mode": "HTML"
-        }
         files = {"photo": foto}
         resp = requests.post(url, data=payload, files=files, timeout=30)
+        
+        # Si hay error, imprimimos el motivo exacto que da Telegram en los logs
+        if not resp.ok:
+            print(f"Error de Telegram: {resp.text}")
+            
         resp.raise_for_status()
     
     print(f"¡Cartel clásico de {tipo.upper()} enviado con éxito a Telegram!")
