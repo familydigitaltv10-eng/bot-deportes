@@ -1,4 +1,3 @@
-
 import os
 import sys
 import time
@@ -43,16 +42,18 @@ if accion == "limpiar":
     print("Limpieza completada: mensaje de Buenos días eliminado.")
     sys.exit(0)
 
-# 2. Textos según la acción
+# 2. Textos según la acción (con la estrella y Butaca VIP al final)
 if accion == "cerrar":
     texto_aviso = (
         "🌙 *¡Buenas noches!*\n"
-        "🔒 Este tema queda cerrado por descanso y volverá a estar disponible mañana a las *09:00h*."
+        "🔒 El tema queda cerrado por descanso, volverá a estar disponible mañana a las *09:00h*.\n\n"
+        "⭐ *Butaca VIP*"
     )
 else:
     texto_aviso = (
         "☀️ *¡Buenos días!*\n"
-        "🔓 El tema vuelve a estar abierto y operativo. ¡Que tengáis un gran día!"
+        "🔓 El tema vuelve a estar abierto y operativo. ¡Que tengáis un gran día!\n\n"
+        "⭐ *Butaca VIP*"
     )
 
 # 3. Ejecutar acción en Telegram
