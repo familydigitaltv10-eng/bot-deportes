@@ -1,23 +1,16 @@
 name: Rastreo Diario Agenda Deportiva
 
 on:
-  schedule:
-    # 00:01 hora española en VERANO (22:01 UTC)
-    - cron: '1 22 * * *'
-    # 00:01 hora española en INVIERNO (23:01 UTC)
-    - cron: '1 23 * * *'
-    # Reintentos de seguridad por si Marca actualiza tarde la web
-    - cron: '0 6,8 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  enviar_agenda:
+  rastrear:
     runs-on: ubuntu-latest
     steps:
-      - name: Descargar código del repositorio
+      - name: Descargar repositorio
         uses: actions/checkout@v4
 
       - name: Configurar Python
@@ -25,20 +18,20 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Instalar librerías necesarias
+      - name: Instalar librerías
         run: pip install requests beautifulsoup4
 
-      - name: Ejecutar bot de deportes
+      - name: Ejecutar bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bot_deportes.py
 
-      - name: Guardar registro de fecha enviada e IDs de la semana
+      - name: Guardar fecha de envío para evitar duplicados
         run: |
-          git config --local user.email "bot@deportes.local"
-          git config --local user.name "Bot Deportes"
-          git add ultimo_envio.txt mensajes_semana.json
-          git diff --staged --quiet || git commit -m "Actualizar fecha e IDs de la semana"
+          git config --global user.name "Bot Deportes"
+          git config --global user.email "bot@users.noreply.github.com"
+          git add ultimo_envio.txt
+          git commit -m "Actualizar fecha de envío" || exit 0
           git push
           
