@@ -17,7 +17,7 @@ PLATAFORMAS = [
     ("#PrimeVideo", "https://www.filmaffinity.com/es/cat_new_amazon.html"),
     ("#Max", "https://www.filmaffinity.com/es/cat_new_max.html"),
     ("#DisneyPlus", "https://www.filmaffinity.com/es/cat_new_disney_plus.html"),
-    ("#MovistarPlus", "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"),
+    ("#MovistarPlus", "https://www.filmaffinity.com/es/cat_new_movistar.html"),
     ("#AppleTVPlus", "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"),
     ("#SkyShowtime", "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"),
     ("#Filmin", "https://www.filmaffinity.com/es/cat_new_filmin.html")
@@ -126,7 +126,6 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
         titulo_raw = " ".join(span_nom.get_text(" ", strip=True).split()) if span_nom else (re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", " ".join(h1_tit.get_text(" ", strip=True).split())).strip() if h1_tit else "")
         h1_full = " ".join(h1_tit.get_text(" ", strip=True).split()) if h1_tit else titulo_raw
 
-        # Descartar monólogos y especiales marcados como (TV)
         if re.search(r"\(tv\)", h1_full, re.I):
             return None
 
@@ -207,7 +206,6 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             es_top = any(p in det["pais"] for p in PAISES_TOP)
             es_nuevo = det["anio_max"] >= ahora_espana.year
 
-            # No descartar estrenos recientes de países TOP aunque tengan nota baja (ej. comedias comerciales con 4.7)
             if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 50 and not (es_nuevo and es_top):
                 continue
 
@@ -279,4 +277,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-    
+        
