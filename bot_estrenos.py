@@ -193,8 +193,19 @@ def obtener_detalles_ficha(url_ficha):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
-            return None, "", "", 0
+            return "", None, "", "", 0
         soup = BeautifulSoup(r.text, "html.parser")
+
+        # Título oficial directo de la ficha (evita fechas como "4 dic.")
+        titulo_real = ""
+        span_nom = soup.select_one('#main-title span[itemprop="name"]')
+        if span_nom:
+            titulo_real = " ".join(span_nom.get_text(" ", strip=True).split())
+        if not titulo_real:
+            h1_tit = soup.select_one("#main-title")
+            if h1_tit:
+                t_raw = " ".join(h1_tit.get_text(" ", strip=True).split())
+                titulo_real = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", t_raw).strip()
 
         anio = ""
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
@@ -239,10 +250,10 @@ def obtener_detalles_ficha(url_ficha):
                 if src.startswith("http"):
                     caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
 
-        return caratula, anio, nota, votos
+        return titulo_real, caratula, anio, nota, votos
     except Exception as e:
         print(f"Error ficha {url_ficha}: {e}")
-        return None, "", "", 0
+        return "", None, "", "", 0
 
 
 def ordenar_por_relevancia(item):
@@ -296,12 +307,13 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
         detallados = []
         for idx, cand in enumerate(candidatos):
-            car_es, anio_f, nota, votos = obtener_detalles_ficha(cand["url"])
+            tit_real, car_es, anio_f, nota, votos = obtener_detalles_ficha(cand["url"])
+            nombre_pelicula = tit_real or cand["titulo"]
             anio_fin = anio_f or cand["anio_card"]
             anio_num = int(anio_fin) if anio_fin.isdigit() else anio_actual
             es_rec = anio_num >= (anio_actual - 1)
 
-            tit_anio = f"{cand['titulo']} ({anio_fin})" if anio_fin else cand["titulo"]
+            tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
             detallados.append({
                 "titulo": tit_anio,
                 "url": cand["url"],
@@ -325,12 +337,15 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
 def enviar_tarjeta_telegram(plataforma, color, item):
     nota_val = item.get("nota", "")
-    linea_nota = f"⭐ <b>{nota_val}</b> · " if nota_val else ""
-    caption = (
-        f"{color} <b>{plataforma}</b>\n"
-        f"🎬 <b>{item['titulo']}</b>\n"
-        f"{linea_nota}🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a> · <b>Butaca VIP</b>"
-    )
+    lineas = [
+        f"{color} <b>{plataforma}</b>",
+        f"🎬 <b>{item['titulo']}</b>"
+    ]
+    if nota_val:
+        lineas.append(f"⭐ <b>Calificación:</b> {nota_val}")
+    lineas.append(f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a>")
+
+    caption = "\n".join(lineas)
 
     if item["caratula"]:
         try:
@@ -399,7 +414,7 @@ if __name__ == "__main__":
     cabecera = (
         f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📆 {fecha_mostrar} · Selección <b>Butaca VIP</b>"
+        f"📆 {fecha_mostrar}"
     )
     r_cab = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendMessage",
