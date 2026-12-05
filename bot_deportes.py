@@ -22,12 +22,37 @@ MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
          "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
 
 ICONOS_DEPORTE = {
+    # 1. Específicos primero (para que no los capture "fútbol" o "tenis")
+    "fútbol sala": "👟", "futbol sala": "👟", "futsal": "👟",
+    "fútbol playa": "🏖️", "futbol playa": "🏖️",
+    "tenis de mesa": "🏓", "ping pong": "🏓",
+    "pádel": "🎾", "padel": "🎾", "premier padel": "🎾",
+    "waterpolo": "🤽",
+    "vóley playa": "🏐", "voley playa": "🏐",
+
+    # 2. Deportes acuáticos e invierno
+    "natación": "🏊", "natacion": "🏊", "saltos": "🏊", "sincronizada": "🏊",
+    "esquí": "⛷️", "esqui": "⛷️", "alpino": "⛷️", "fondo": "⛷️",
+    "snowboard": "🏂",
+    "patinaje": "⛸️", "hielo": "🏒", "hockey": "🏒", "hockey hierba": "🏑",
+
+    # 3. Deportes principales
     "fútbol": "⚽", "futbol": "⚽", "laliga": "⚽", "champions": "⚽", "premier": "⚽",
     "baloncesto": "🏀", "basket": "🏀", "nba": "🏀", "acb": "🏀", "euroliga": "🏀",
-    "tenis": "🎾", "atp": "🎾", "wta": "🎾",
-    "motor": "🏎️", "fórmula 1": "🏎️", "formula 1": "🏎️", "f1": "🏎️", "motogp": "🏍️", "motos": "🏍️",
-    "ciclismo": "🚴", "balonmano": "🤾", "golf": "⛳", "boxeo": "🥊", "ufc": "🥊", "mma": "🥊",
-    "fútbol sala": "⚽", "rugby": "🏉", "pádel": "🎾", "padel": "🎾", "atletismo": "🏃", "nfl": "🏈"
+    "tenis": "🎾", "atp": "🎾", "wta": "🎾", "davis": "🎾",
+    "balonmano": "🤾", "asobal": "🤾",
+    "voleibol": "🏐", "voley": "🏐", "superliga": "🏐",
+    "fórmula 1": "🏎️", "formula 1": "🏎️", "f1": "🏎️", "automovilismo": "🏎️", "rally": "🏎️",
+    "motogp": "🏍️", "motos": "🏍️", "motociclismo": "🏍️", "superbikes": "🏍️", "motor": "🏎️",
+    "ciclismo": "🚴", "vuelta": "🚴", "tour": "🚴", "giro": "🚴",
+    "golf": "⛳", "pga": "⛳", "liv": "⛳",
+    "boxeo": "🥊", "ufc": "🥊", "mma": "🥊", "artes marciales": "🥋", "judo": "🥋", "karate": "🥋", "taekwondo": "🥋",
+    "rugby": "🏉", "seis naciones": "🏉",
+    "nfl": "🏈", "fútbol americano": "🏈", "futbol americano": "🏈",
+    "béisbol": "⚾", "beisbol": "⚾", "mlb": "⚾",
+    "atletismo": "🏃", "maratón": "🏃", "maraton": "🏃",
+    "gimnasia": "🤸", "halterofilia": "🏋️", "remo": "🚣", "piragüismo": "🛶", "vela": "⛵",
+    "hípica": "🏇", "hipica": "🏇", "esgrima": "🤺", "tiro con arco": "🏹", "bádminton": "🏸", "badminton": "🏸", "billar": "🎱", "dardos": "🎯"
 }
 
 def obtener_icono(texto_deporte):
@@ -284,4 +309,4 @@ if __name__ == "__main__":
         print("¡Envío completado con éxito!")
     else:
         print("Todavía no está publicada la agenda del día de hoy.")
-        
+         
