@@ -36,7 +36,8 @@ PLATAFORMAS_CONFIG = [
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept-Language": "es-ES,es;q=0.9"
+    "Accept-Language": "es-ES,es;q=0.9",
+    "Referer": "https://www.filmaffinity.com/es/"
 }
 
 def cargar_ids_anteriores():
@@ -112,8 +113,41 @@ def descubrir_urls_plataformas():
         })
     return resultado
 
+def buscar_poster_espana(url_ficha):
+    """Busca en la galería de imágenes de FilmAffinity el cartel oficial estrenado en España."""
+    m_id = re.search(r"film(\d+)\.html", url_ficha)
+    if not m_id:
+        return None
+    id_film = m_id.group(1)
+    url_galeria = f"https://www.filmaffinity.com/es/movieimage.php?idfilm={id_film}"
+
+    try:
+        r = requests.get(url_galeria, headers=HEADERS, timeout=12)
+        if r.status_code != 200:
+            return None
+        soup = BeautifulSoup(r.text, "html.parser")
+
+        # Buscar bloques de pósters que indiquen "España" en el pie o atributo alt/title
+        for bloque in soup.select(".movie-img-wrapper, .poster-item, figure, div"):
+            texto_bloque = bloque.get_text(" ", strip=True).lower()
+            img = bloque.find("img")
+            if not img:
+                continue
+            alt_title = (img.get("alt", "") + " " + img.get("title", "")).lower()
+            if ("españa" in texto_bloque or "españa" in alt_title) and len(texto_bloque) < 120:
+                link_hd = bloque.find("a", href=re.compile(r"pics\.filmaffinity\.com"))
+                if link_hd and link_hd.get("href", "").startswith("http"):
+                    return link_hd["href"].strip()
+                src = (img.get("src") or img.get("data-src") or "").strip()
+                if "pics.filmaffinity.com" in src:
+                    return re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
+    except Exception:
+        pass
+
+    return None
+
 def obtener_detalles_ficha(url_ficha):
-    """Entra en la ficha española de FilmAffinity para obtener año, carátula oficial en España y votos."""
+    """Entra en la ficha española de FilmAffinity para obtener año, cartel de España y votos."""
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
@@ -142,23 +176,21 @@ def obtener_detalles_ficha(url_ficha):
             if digitos:
                 votos = int(digitos)
 
-        # Priorizar el póster principal publicado en la edición española (#movie-main-image-container)
-        caratula = None
-        link_poster = soup.select_one("#movie-main-image-container a.lightbox, #movie-main-image-container a[href*='pics.filmaffinity.com']")
-        if link_poster and link_poster.get("href", "").startswith("http"):
-            caratula = link_poster["href"].strip()
+        # 1. Intentar primero el cartel específico de España en la galería
+        caratula = buscar_poster_espana(url_ficha)
+
+        # 2. Si no existe cartel alternativo de España, coger el cartel principal de la ficha española
+        if not caratula:
+            link_poster = soup.select_one("#movie-main-image-container a.lightbox, #movie-main-image-container a[href*='pics.filmaffinity.com']")
+            if link_poster and link_poster.get("href", "").startswith("http"):
+                caratula = link_poster["href"].strip()
 
         if not caratula:
             img_tag = soup.select_one("#movie-main-image-container img")
             if img_tag:
                 src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
                 if src.startswith("http"):
-                    caratula = re.sub(r"-(msmall|mmed|mtiny)\.jpg", "-large.jpg", src)
-
-        if not caratula:
-            og_img = soup.find("meta", property="og:image")
-            if og_img and og_img.get("content", "").startswith("http"):
-                caratula = og_img["content"].strip()
+                    caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
 
         return caratula, anio, votos
     except Exception as e:
@@ -247,20 +279,26 @@ def enviar_tarjeta_telegram(plataforma, color, item):
     )
 
     if item["caratula"]:
-        url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
-        payload = {
-            "chat_id": CHAT_ID,
-            "message_thread_id": int(ID_TEMA),
-            "photo": item["caratula"],
-            "caption": caption[:1020],
-            "parse_mode": "HTML"
-        }
-        r = requests.post(url_photo, json=payload, timeout=15)
-        if r.status_code == 200 and r.json().get("ok"):
-            apuntar_id_mensaje(r.json()["result"]["message_id"])
-            return
-        else:
-            print(f"⚠️ No se pudo enviar carátula de {item['titulo']} ({r.text}), enviando enlace...")
+        try:
+            # Descargar la imagen con cabecera española y subirla directamente a Telegram
+            r_img = requests.get(item["caratula"], headers=HEADERS, timeout=15)
+            if r_img.status_code == 200 and len(r_img.content) > 1000:
+                url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
+                data = {
+                    "chat_id": CHAT_ID,
+                    "message_thread_id": int(ID_TEMA),
+                    "caption": caption[:1020],
+                    "parse_mode": "HTML"
+                }
+                files = {"photo": ("poster.jpg", r_img.content, "image/jpeg")}
+                r = requests.post(url_photo, data=data, files=files, timeout=20)
+                if r.status_code == 200 and r.json().get("ok"):
+                    apuntar_id_mensaje(r.json()["result"]["message_id"])
+                    return
+                else:
+                    print(f"⚠️ Error subiendo carátula de {item['titulo']}: {r.text}")
+        except Exception as e:
+            print(f"⚠️ Error descargando carátula de {item['titulo']}: {e}")
 
     url_msg = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload_txt = {
