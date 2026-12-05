@@ -14,7 +14,10 @@ ID_TEMA = 2693
 
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
-MAX_POR_PLATAFORMA = 3
+
+# Tope máximo de seguridad por plataforma si hay muchos estrenos en la semana
+TOPE_MAX_SEMANA = 5
+MIN_RESPALDO = 3
 
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
@@ -68,6 +71,12 @@ PLATAFORMAS_CONFIG = [
         "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"
     }
 ]
+
+MESES_ES = {
+    "ene": 1, "feb": 2, "mar": 3, "abr": 4,
+    "may": 5, "jun": 6, "jul": 7, "ago": 8,
+    "sep": 9, "oct": 10, "nov": 11, "dic": 12
+}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0",
@@ -158,6 +167,34 @@ def descubrir_urls_plataformas():
     return resultado
 
 
+def es_estreno_de_esta_semana(texto_bloque, ahora_espana):
+    t = texto_bloque.lower()
+    if "hoy" in t or "ayer" in t:
+        return True
+
+    m = re.search(
+        r"\b(\d{1,2})\s+(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\.?\b",
+        t
+    )
+    if not m:
+        return False
+
+    dia = int(m.group(1))
+    mes = MESES_ES[m.group(2)]
+    anio = ahora_espana.year
+    if mes == 12 and ahora_espana.month == 1:
+        anio -= 1
+
+    try:
+        fecha_estreno = datetime(
+            anio, mes, dia, tzinfo=ZoneInfo("Europe/Madrid")
+        )
+        diferencia = (ahora_espana.date() - fecha_estreno.date()).days
+        return -2 <= diferencia <= 7
+    except ValueError:
+        return False
+
+
 def buscar_poster_espana(url_ficha):
     m_id = re.search(r"film(\d+)\.html", url_ficha)
     if not m_id:
@@ -178,12 +215,16 @@ def buscar_poster_espana(url_ficha):
                 continue
             alt = (img.get("alt", "") + " " + img.get("title", "")).lower()
             if ("españa" in txt or "españa" in alt) and len(txt) < 120:
-                link_hd = bloque.find("a", href=re.compile(r"pics\.filmaffinity\.com"))
+                link_hd = bloque.find(
+                    "a", href=re.compile(r"pics\.filmaffinity\.com")
+                )
                 if link_hd and link_hd.get("href", "").startswith("http"):
                     return link_hd["href"].strip()
                 src = (img.get("src") or img.get("data-src") or "").strip()
                 if "pics.filmaffinity.com" in src:
-                    return re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
+                    return re.sub(
+                        r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src
+                    )
     except Exception:
         pass
     return None
@@ -193,10 +234,9 @@ def obtener_detalles_ficha(url_ficha):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
-            return "", None, "", "", 0
+            return "", None, "", ""
         soup = BeautifulSoup(r.text, "html.parser")
 
-        # Título oficial directo de la ficha (evita fechas como "4 dic.")
         titulo_real = ""
         span_nom = soup.select_one('#main-title span[itemprop="name"]')
         if span_nom:
@@ -205,7 +245,9 @@ def obtener_detalles_ficha(url_ficha):
             h1_tit = soup.select_one("#main-title")
             if h1_tit:
                 t_raw = " ".join(h1_tit.get_text(" ", strip=True).split())
-                titulo_real = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", t_raw).strip()
+                titulo_real = re.sub(
+                    r"\s*\((19|20)\d{2}\)\s*$", "", t_raw
+                ).strip()
 
         anio = ""
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
@@ -227,15 +269,6 @@ def obtener_detalles_ficha(url_ficha):
             if re.match(r"^\d+([.,]\d+)?$", t_nota):
                 nota = t_nota.replace(".", ",")
 
-        votos = 0
-        votos_el = soup.select_one('#movie-count-rat span[itemprop="ratingCount"]')
-        if not votos_el:
-            votos_el = soup.select_one('#movie-count-rat')
-        if votos_el:
-            dig = re.sub(r"\D", "", votos_el.get_text())
-            if dig:
-                votos = int(dig)
-
         caratula = buscar_poster_espana(url_ficha)
 
         if not caratula:
@@ -246,21 +279,21 @@ def obtener_detalles_ficha(url_ficha):
         if not caratula:
             img_tag = soup.select_one("#movie-main-image-container img")
             if img_tag:
-                src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
+                src = (
+                    img_tag.get("src") or img_tag.get("data-src") or ""
+                ).strip()
                 if src.startswith("http"):
-                    caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
+                    caratula = re.sub(
+                        r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src
+                    )
 
-        return titulo_real, caratula, anio, nota, votos
+        return titulo_real, caratula, anio, nota
     except Exception as e:
         print(f"Error ficha {url_ficha}: {e}")
-        return "", None, "", "", 0
+        return "", None, "", ""
 
 
-def ordenar_por_relevancia(item):
-    return (-item["votos"], item["pos"])
-
-
-def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
+def extraer_destacados_plataforma(url_plataforma, ahora_espana):
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -284,52 +317,55 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
                 continue
             vistos.add(href)
 
-            titulo_limpio = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
+            titulo_limpio = re.sub(
+                r"\s*\((19|20)\d{2}\)\s*$", "", titulo
+            ).strip()
 
             cont = a.find_parent(["div", "li", "article"])
+            texto_cont = cont.get_text(" ", strip=True) if cont else ""
             anio_card = ""
-            if cont:
-                m_c = re.search(r"\b(19|20)\d{2}\b", cont.get_text(" ", strip=True))
+            if texto_cont:
+                m_c = re.search(r"\b(19|20)\d{2}\b", texto_cont)
                 if m_c:
                     anio_card = m_c.group(0)
+
+            es_semana = es_estreno_de_esta_semana(texto_cont, ahora_espana)
 
             candidatos.append({
                 "titulo": titulo_limpio,
                 "url": href,
-                "anio_card": anio_card
+                "anio_card": anio_card,
+                "es_semana": es_semana
             })
 
-            if len(candidatos) >= 10:
+            if len(candidatos) >= 12:
                 break
 
-        if not candidatos:
-            return []
+        de_esta_semana = [c for c in candidatos if c["es_semana"]]
+        if de_esta_semana:
+            seleccion = de_esta_semana[:TOPE_MAX_SEMANA]
+        else:
+            seleccion = candidatos[:MIN_RESPALDO]
 
-        detallados = []
-        for idx, cand in enumerate(candidatos):
-            tit_real, car_es, anio_f, nota, votos = obtener_detalles_ficha(cand["url"])
+        resultados = []
+        for cand in seleccion:
+            tit_real, car_es, anio_f, nota = obtener_detalles_ficha(cand["url"])
             nombre_pelicula = tit_real or cand["titulo"]
             anio_fin = anio_f or cand["anio_card"]
-            anio_num = int(anio_fin) if anio_fin.isdigit() else anio_actual
-            es_rec = anio_num >= (anio_actual - 1)
+            tit_anio = (
+                f"{nombre_pelicula} ({anio_fin})"
+                if anio_fin else nombre_pelicula
+            )
 
-            tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
-            detallados.append({
+            resultados.append({
                 "titulo": tit_anio,
                 "url": cand["url"],
                 "caratula": car_es,
-                "nota": nota,
-                "es_reciente": es_rec,
-                "votos": votos,
-                "pos": idx
+                "nota": nota
             })
             time.sleep(0.4)
 
-        recientes = [d for d in detallados if d["es_reciente"]]
-        pool = recientes if recientes else detallados
-        pool.sort(key=ordenar_por_relevancia)
-
-        return pool[:limite]
+        return resultados
     except Exception as e:
         print(f"Error plataforma {url_plataforma}: {e}")
         return []
@@ -359,7 +395,9 @@ def enviar_tarjeta_telegram(plataforma, color, item):
                     "parse_mode": "HTML"
                 }
                 files = {"photo": ("poster.jpg", r_img.content, "image/jpeg")}
-                r = requests.post(url_photo, data=data, files=files, timeout=20)
+                r = requests.post(
+                    url_photo, data=data, files=files, timeout=20
+                )
                 if r.status_code == 200 and r.json().get("ok"):
                     apuntar_id_mensaje(r.json()["result"]["message_id"])
                     return
@@ -397,11 +435,7 @@ if __name__ == "__main__":
     resultados_totales = []
     for plat in plataformas:
         print(f"Buscando en {plat['nombre']}...")
-        items = extraer_destacados_plataforma(
-            plat["url"],
-            ahora_espana.year,
-            limite=MAX_POR_PLATAFORMA
-        )
+        items = extraer_destacados_plataforma(plat["url"], ahora_espana)
         if items:
             resultados_totales.append((plat["nombre"], plat["color"], items))
 
@@ -438,4 +472,4 @@ if __name__ == "__main__":
         f.write(semana_control)
 
     print("¡Estrenos publicados con éxito!")
-    
+                
