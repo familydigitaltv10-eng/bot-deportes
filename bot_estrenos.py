@@ -28,6 +28,8 @@ PLATAFORMAS_CONFIG = [
 MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0", "Accept-Language": "es-ES,es;q=0.9", "Referer": "https://www.filmaffinity.com/es/"}
 BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip"}
+PAISES_FILTRO_ESTRICTO = {"india", "corea del sur", "tailandia", "filipinas", "indonesia", "turquía", "china", "taiwán", "vietnam", "malasia"}
+PAISES_MAIN = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "méxico", "argentina", "irlanda", "suecia", "noruega", "dinamarca"}
 
 def cargar_ids_anteriores():
     if os.path.exists(ARCHIVO_IDS):
@@ -113,6 +115,16 @@ def buscar_poster_espana(url_ficha):
     except Exception: pass
     return None
 
+def extraer_pais(soup):
+    for dt in soup.select("dl.movie-info dt"):
+        if "país" in dt.get_text(strip=True).lower():
+            dd = dt.find_next_sibling("dd")
+            if dd:
+                img = dd.find("img")
+                if img and img.get("alt"): return img["alt"].strip().lower()
+                return dd.get_text(" ", strip=True).strip().lower()
+    return ""
+
 def analizar_generos(soup):
     todos = []
     for a in soup.select('span[itemprop="genre"] a, dd.card-genres a'):
@@ -147,6 +159,7 @@ def obtener_detalles_ficha(url_ficha):
         if any(b in g for g in generos_lista for b in BLOQUEADOS_GENERO) or any(b in info_txt for b in BLOQUEADOS_GENERO):
             return None
 
+        pais = extraer_pais(soup)
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
         m_a = re.search(r"\b(19|20)\d{2}\b", dd_anio.get_text(strip=True)) if dd_anio else (re.search(r"\b(19|20)\d{2}\b", h1_tit.get_text(" ", strip=True)) if h1_tit else None)
         anio = m_a.group(0) if m_a else ""
@@ -168,7 +181,7 @@ def obtener_detalles_ficha(url_ficha):
                 if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
         if not es_caratula_valida(caratula): return None
 
-        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "nota": nota, "votos": votos, "es_serie": es_serie, "tipo": ("Serie" if es_serie else "Película"), "generos": generos_str}
+        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": ("Serie" if es_serie else "Película"), "generos": generos_str}
     except Exception: return None
 
 def nota_a_float(nota_str):
@@ -194,10 +207,10 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
             texto_cont = cont.get_text(" ", strip=True) if cont else ""
             m_c = re.search(r"\b(19|20)\d{2}\b", texto_cont) if texto_cont else None
             candidatos.append({"titulo": titulo_limpio, "url": href, "anio_card": m_c.group(0) if m_c else "", "es_semana": es_estreno_de_esta_semana(texto_cont, ahora_espana)})
-            if len(candidatos) >= 20: break
+            if len(candidatos) >= 35: break
 
         de_esta_semana = [c for c in candidatos if c["es_semana"]]
-        pool = de_esta_semana if de_esta_semana else candidatos[:10]
+        pool = de_esta_semana if de_esta_semana else candidatos[:15]
         limite_objetivo = TOPE_MAX_SEMANA if de_esta_semana else MIN_RESPALDO
 
         validos = []
@@ -208,28 +221,36 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
             anio_fin = det["anio"] or cand["anio_card"]
             anio_num = int(anio_fin) if anio_fin.isdigit() else ahora_espana.year
 
+            # Películas: solo estrenos recientes. Series: nuevas y temporadas en curso.
             if not det["es_serie"] and anio_num < (ahora_espana.year - 1):
                 continue
 
             val_nota = nota_a_float(det["nota"])
+            pais = det["pais"]
+
+            # Filtrar relleno asiático (India, Corea, etc.): solo entran si son fenómenos con nota >= 6.8 y >= 300 votos
+            if any(p in pais for p in PAISES_FILTRO_ESTRICTO):
+                if val_nota is None or val_nota < 6.8 or det["votos"] < 300:
+                    continue
+
+            # Descartar Serie B de nota baja o sin relevancia
             if val_nota is not None and val_nota < NOTA_MINIMA:
                 continue
-            if not det["es_serie"] and not cand["es_semana"] and det["votos"] < 40:
+            if not det["es_serie"] and not cand["es_semana"] and det["votos"] < 50:
                 continue
+
+            es_main = any(p in pais for p in PAISES_MAIN)
+            # Puntuación interna para priorizar estrenos comerciales occidentales y títulos con más impacto
+            score = (1000 if es_main else 0) + min(det["votos"], 2000) + int((val_nota or 6.5) * 50) - (idx * 10)
 
             nombre_pelicula = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
-            es_prioritario = (val_nota is None) or (val_nota >= 6.2) or (det["votos"] >= 150)
 
-            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "prioritario": es_prioritario, "pos": idx})
-            time.sleep(0.4)
+            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
+            time.sleep(0.35)
 
-        if len(validos) > limite_objetivo:
-            prioritarios = [v for v in validos if v["prioritario"]]
-            secundarios = [v for v in validos if not v["prioritario"]]
-            validos = (prioritarios + secundarios)[:limite_objetivo]
-
-        return validos
+        validos.sort(key=lambda x: x["score"], reverse=True)
+        return validos[:limite_objetivo]
     except Exception: return []
 
 def enviar_tarjeta_telegram(plataforma, item):
@@ -289,4 +310,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-    
+        
