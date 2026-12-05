@@ -55,19 +55,17 @@ def limpiar_estrenos_anteriores():
         except Exception: pass
     guardar_ids_anteriores([])
 
-def fecha_es_ultima_semana(texto, ahora_espana):
-    t = texto.lower()
-    if "hoy" in t or "ayer" in t: return True
-    for m in re.finditer(r"\b(\d{1,2})\s+(?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\b", t):
-        dia, mes = int(m.group(1)), MESES_ES[m.group(2)]
-        anio = ahora_espana.year - (1 if mes == 12 and ahora_espana.month == 1 else 0)
-        try:
-            f_est = datetime(anio, mes, dia, tzinfo=ZoneInfo("Europe/Madrid"))
-            dias = (ahora_espana.date() - f_est.date()).days
-            if 0 <= dias <= 7:
-                return True
-        except ValueError: pass
-    return False
+def es_fecha_antigua(texto, ahora_espana):
+    t = texto.lower().strip()
+    if not t or len(t) > 90: return False
+    m = re.search(r"\b(\d{1,2})\s+(?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\b", t)
+    if not m: return False
+    dia, mes = int(m.group(1)), MESES_ES[m.group(2)]
+    anio = ahora_espana.year - (1 if mes == 12 and ahora_espana.month == 1 else 0)
+    try:
+        f_est = datetime(anio, mes, dia, tzinfo=ZoneInfo("Europe/Madrid"))
+        return (ahora_espana.date() - f_est.date()).days > 7
+    except ValueError: return False
 
 def es_caratula_valida(url_img):
     return bool(url_img and url_img.startswith("http") and "noimg" not in url_img.lower())
@@ -145,7 +143,6 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
         anio = str(anios_encontrados[0]) if anios_encontrados else ""
         anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
 
-        # Películas: solo estrenos recientes (2025/2026). Series: nuevas o temporadas nuevas de series en curso.
         if not es_serie and anio_max < (ahora_espana.year - 1):
             return None
 
@@ -181,27 +178,19 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
         soup = BeautifulSoup(r.text, "html.parser")
 
         candidatos, vistos = [], set()
-        for a in soup.select('a[href*="/es/film"]'):
-            titulo = " ".join(a.get_text(" ", strip=True).split())
-            if not titulo or len(titulo) < 2: continue
-            href = a.get("href", "").strip()
-            if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
-            if href in vistos: continue
-            vistos.add(href)
-
-            bloque_txt = ""
-            for p in a.find_parents(["div", "li", "article", "section"], limit=4):
-                txt = p.get_text(" ", strip=True)
-                if len(txt) < 500: bloque_txt += " " + txt
-            cab_prev = a.find_previous(["h2", "h3", "h4", "div"], string=re.compile(r"(hoy|ayer|\d{1,2}\s+(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic))", re.I))
-            if cab_prev: bloque_txt += " " + cab_prev.get_text(" ", strip=True)
-
-            if fecha_es_ultima_semana(bloque_txt, ahora_espana):
+        for el in soup.find_all(["h2", "h3", "h4", "div", "span", "a"]):
+            if el.name == "a" and "/es/film" in el.get("href", ""):
+                titulo = " ".join(el.get_text(" ", strip=True).split())
+                if not titulo or len(titulo) < 2: continue
+                href = el.get("href", "").strip()
+                if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
+                if href in vistos: continue
+                vistos.add(href)
                 candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href})
-            if len(candidatos) >= 35: break
-
-        if not candidatos:
-            return []
+                if len(candidatos) >= 18: break
+            elif not el.find("a") and len(candidatos) > 0:
+                if es_fecha_antigua(el.get_text(" ", strip=True), ahora_espana):
+                    break
 
         validos = []
         for idx, cand in enumerate(candidatos):
@@ -209,12 +198,12 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             if not det: continue
 
             val_nota = nota_a_float(det["nota"])
-            if val_nota is not None and val_nota < NOTA_MINIMA:
+            if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 50:
                 continue
 
             es_top = any(p in det["pais"] for p in PAISES_TOP)
             es_nuevo = det["anio_max"] >= ahora_espana.year
-            score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 15)
+            score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 20)
 
             nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
