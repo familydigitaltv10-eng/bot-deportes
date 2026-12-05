@@ -4,9 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       accion:
-        description: 'cerrar o abrir'
+        description: 'cerrar, abrir o limpiar'
         required: true
         default: 'cerrar'
+
+permissions:
+  contents: write
 
 jobs:
   cambiar-permisos:
@@ -23,9 +26,16 @@ jobs:
       - name: Instalar requests
         run: pip install requests
 
-      - name: Ejecutar silencio o apertura
+      - name: Ejecutar acción
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python modo_nocturno.py "${{ inputs.accion }}"
-        
+
+      - name: Guardar ID del mensaje en el repositorio
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add ultimo_mensaje_nocturno.txt || true
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Actualizar ID mensaje nocturno" && git push)
+          
