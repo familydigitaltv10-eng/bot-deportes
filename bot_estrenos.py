@@ -11,6 +11,7 @@ ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 TOPE_MAX_SEMANA = 5
 MIN_RESPALDO = 3
+NOTA_MINIMA_PRIORIDAD = 6.0
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
 PLATAFORMAS_CONFIG = [
@@ -160,6 +161,11 @@ def obtener_detalles_ficha(url_ficha):
         return titulo_real, (caratula if es_caratula_valida(caratula) else None), anio, nota, tipo, generos
     except Exception: return "", None, "", "", "Película", ""
 
+def nota_a_float(nota_str):
+    if not nota_str: return None
+    try: return float(nota_str.replace(",", "."))
+    except ValueError: return None
+
 def extraer_destacados_plataforma(url_plataforma, ahora_espana):
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
@@ -179,24 +185,33 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
             m_c = re.search(r"\b(19|20)\d{2}\b", texto_cont) if texto_cont else None
             candidatos.append({"titulo": titulo_limpio, "url": href, "anio_card": m_c.group(0) if m_c else "", "es_semana": es_estreno_de_esta_semana(texto_cont, ahora_espana)})
             if len(candidatos) >= 15: break
+
         de_esta_semana = [c for c in candidatos if c["es_semana"]]
-        pool = de_esta_semana if de_esta_semana else candidatos
+        pool = de_esta_semana if de_esta_semana else candidatos[:6]
         limite_objetivo = TOPE_MAX_SEMANA if de_esta_semana else MIN_RESPALDO
-        resultados = []
-        for cand in pool:
-            if len(resultados) >= limite_objetivo: break
+
+        validos = []
+        for idx, cand in enumerate(pool):
             tit_real, car_es, anio_f, nota, tipo, generos = obtener_detalles_ficha(cand["url"])
             if not car_es: continue
             nombre_pelicula = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (tit_real or cand["titulo"]), flags=re.I).strip()
             anio_fin = anio_f or cand["anio_card"]
             tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
-            resultados.append({"titulo": tit_anio, "url": cand["url"], "caratula": car_es, "nota": nota, "tipo": tipo, "generos": generos})
+            val_nota = nota_a_float(nota)
+            es_prioritario = (val_nota is None) or (val_nota >= NOTA_MINIMA_PRIORIDAD)
+            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": car_es, "nota": nota, "tipo": tipo, "generos": generos, "prioritario": es_prioritario, "pos": idx})
             time.sleep(0.4)
-        return resultados
+
+        if len(validos) > limite_objetivo:
+            prioritarios = [v for v in validos if v["prioritario"]]
+            secundarios = [v for v in validos if not v["prioritario"]]
+            validos = (prioritarios + secundarios)[:limite_objetivo]
+
+        return validos
     except Exception: return []
 
 def enviar_tarjeta_telegram(plataforma, color, item):
-    if not item.get("caratula"): return
+    if not item.get("caratula"): return False
     icono_tipo = "📺" if item.get("tipo") == "Serie" else "🎬"
     nota_texto = item.get("nota") if item.get("nota") else "Sin votos aún"
     lineas = [f"{color} <b>{plataforma}</b>", f"{icono_tipo} <b>{item.get('tipo', 'Película')}:</b> {item['titulo']}"]
@@ -206,10 +221,13 @@ def enviar_tarjeta_telegram(plataforma, color, item):
     caption = "\n".join(lineas)
     try:
         r_img = requests.get(item["caratula"], headers=HEADERS, timeout=15)
-        if r_img.status_code != 200 or len(r_img.content) <= 1000: return
+        if r_img.status_code != 200 or len(r_img.content) <= 1000: return False
         r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "caption": caption[:1020], "parse_mode": "HTML"}, files={"photo": ("poster.jpg", r_img.content, "image/jpeg")}, timeout=20)
-        if r.status_code == 200 and r.json().get("ok"): apuntar_id_mensaje(r.json()["result"]["message_id"])
+        if r.status_code == 200 and r.json().get("ok"):
+            apuntar_id_mensaje(r.json()["result"]["message_id"])
+            return True
     except Exception: pass
+    return False
 
 if __name__ == "__main__":
     ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
@@ -217,19 +235,33 @@ if __name__ == "__main__":
     if os.path.exists(ARCHIVO_CONTROL):
         with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
             if f.read().strip() == semana_control: sys.exit(0)
+
     resultados_totales = []
     for plat in descubrir_urls_plataformas():
         items = extraer_destacados_plataforma(plat["url"], ahora_espana)
         if items: resultados_totales.append((plat["nombre"], plat["color"], items))
     if not resultados_totales: sys.exit(0)
+
     limpiar_estrenos_anteriores()
     cabecera = f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n━━━━━━━━━━━━━━━━━━━━\n📆 {ahora_espana.strftime('%d/%m/%Y')}"
     r_cab = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cabecera, "parse_mode": "HTML"}, timeout=10)
     if r_cab.status_code == 200 and r_cab.json().get("ok"): apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
+
+    total_publicados, apps_activas = 0, 0
     for nombre_app, color_app, items in resultados_totales:
+        enviados_app = 0
         for item in items:
-            enviar_tarjeta_telegram(nombre_app, color_app, item)
+            if enviar_tarjeta_telegram(nombre_app, color_app, item):
+                total_publicados += 1
+                enviados_app += 1
             time.sleep(1.2)
+        if enviados_app > 0: apps_activas += 1
+
+    if total_publicados > 0:
+        cierre = f"📌 <b>Resumen semanal:</b> {total_publicados} estrenos destacados en {apps_activas} plataformas."
+        r_fin = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cierre, "parse_mode": "HTML"}, timeout=10)
+        if r_fin.status_code == 200 and r_fin.json().get("ok"): apuntar_id_mensaje(r_fin.json()["result"]["message_id"])
+
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-    
+            
