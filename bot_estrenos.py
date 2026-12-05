@@ -272,13 +272,5 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
         recientes = [d for d in detallados if d["es_reciente"]]
         pool = recientes if recientes else detallados
-        pool.sort(key=lambda x: (-x["votos"], x["pos"]))
-
-        return pool[:limite]
-    except Exception as e:
-        print(f"⚠️ Error extrayendo {url_plataforma}: {e}")
-        return []
-
-def enviar_tarjeta_telegram(plataforma, color, item):
-    bloque_nota = f"⭐ <b>{item['nota']}</b>
-                                 
+        pool.sort(key=lambda x: (-x
+        
