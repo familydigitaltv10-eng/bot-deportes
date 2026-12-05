@@ -22,8 +22,8 @@ if accion == "cerrar":
         "can_manage_topics": False
     }
     mensaje = (
-        "🌙 <b>DESCANSO NOCTURNO ACTIVADO</b> 💤\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "🌙 <b>BUENAS NOCHES!!</b> 💤\n"
+        
         "🔒 <i>El chat queda cerrado temporalmente para garantizar el descanso de la comunidad.</i>\n\n"
         "🕘 <b>Horario de reapertura:</b> 09:00 h\n"
         "😴 ¡Que descanséis, nos leemos mañana!\n\n"
@@ -44,8 +44,8 @@ else:
         "can_manage_topics": False
     }
     mensaje = (
-        "☀️ <b>¡BUENOS DÍAS, COMUNIDAD!</b> ☕️\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "☀️ <b>BUENOS DÍAS!!</b> ☕️\n"
+        
         "🔓 <i>El chat vuelve a estar abierto y operativo para todos.</i>\n\n"
         "⚽️ Ya tenéis disponible la cartelera deportiva del día.\n"
         "🚀 ¡Feliz jornada!\n\n"
