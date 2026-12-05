@@ -12,6 +12,7 @@ ARCHIVO_IDS = "mensajes_estrenos.json"
 TOPE_MAX_SEMANA = 5
 MIN_RESPALDO = 3
 NOTA_MINIMA = 5.5
+VOTOS_MINIMOS_CON_NOTA = 120
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
 PLATAFORMAS_CONFIG = [
@@ -27,9 +28,9 @@ PLATAFORMAS_CONFIG = [
 
 MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0", "Accept-Language": "es-ES,es;q=0.9", "Referer": "https://www.filmaffinity.com/es/"}
-BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip"}
-PAISES_FILTRO_ESTRICTO = {"india", "corea del sur", "tailandia", "filipinas", "indonesia", "turquía", "china", "taiwán", "vietnam", "malasia"}
-PAISES_MAIN = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "méxico", "argentina", "irlanda", "suecia", "noruega", "dinamarca"}
+BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "animación infantil"}
+PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "irlanda", "méxico", "argentina", "suecia", "noruega", "dinamarca", "bélgica", "países bajos", "nueva zelanda"}
+PAISES_TOP = {"estados unidos", "españa", "reino unido"}
 
 def cargar_ids_anteriores():
     if os.path.exists(ARCHIVO_IDS):
@@ -142,7 +143,7 @@ def analizar_generos(soup):
     visibles = [g for g in todos if g.lower() not in ignorar_mostrar][:2]
     return " · ".join(visibles), [g.lower() for g in todos]
 
-def obtener_detalles_ficha(url_ficha):
+def obtener_detalles_ficha(url_ficha, ahora_espana):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200: return None
@@ -160,9 +161,18 @@ def obtener_detalles_ficha(url_ficha):
             return None
 
         pais = extraer_pais(soup)
+        if not any(p in pais for p in PAISES_PERMITIDOS):
+            return None
+
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
-        m_a = re.search(r"\b(19|20)\d{2}\b", dd_anio.get_text(strip=True)) if dd_anio else (re.search(r"\b(19|20)\d{2}\b", h1_tit.get_text(" ", strip=True)) if h1_tit else None)
-        anio = m_a.group(0) if m_a else ""
+        texto_anio = dd_anio.get_text(" ", strip=True) if dd_anio else (h1_tit.get_text(" ", strip=True) if h1_tit else "")
+        anios_encontrados = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", texto_anio)]
+        anio = str(anios_encontrados[0]) if anios_encontrados else ""
+        anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
+
+        # Películas: solo estrenos recientes (2025/2026). Series: permitimos cualquier año de inicio para nuevas temporadas en curso.
+        if not es_serie and anio_max < (ahora_espana.year - 1):
+            return None
 
         nota_el = soup.select_one('#movie-rat-avg, span[itemprop="ratingValue"]')
         t_nota = nota_el.get_text(strip=True) if nota_el else ""
@@ -207,47 +217,34 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
             texto_cont = cont.get_text(" ", strip=True) if cont else ""
             m_c = re.search(r"\b(19|20)\d{2}\b", texto_cont) if texto_cont else None
             candidatos.append({"titulo": titulo_limpio, "url": href, "anio_card": m_c.group(0) if m_c else "", "es_semana": es_estreno_de_esta_semana(texto_cont, ahora_espana)})
-            if len(candidatos) >= 35: break
+            if len(candidatos) >= 40: break
 
         de_esta_semana = [c for c in candidatos if c["es_semana"]]
-        pool = de_esta_semana if de_esta_semana else candidatos[:15]
+        pool = de_esta_semana if de_esta_semana else candidatos[:18]
         limite_objetivo = TOPE_MAX_SEMANA if de_esta_semana else MIN_RESPALDO
 
         validos = []
         for idx, cand in enumerate(pool):
-            det = obtener_detalles_ficha(cand["url"])
+            det = obtener_detalles_ficha(cand["url"], ahora_espana)
             if not det: continue
 
-            anio_fin = det["anio"] or cand["anio_card"]
-            anio_num = int(anio_fin) if anio_fin.isdigit() else ahora_espana.year
-
-            # Películas: solo estrenos recientes. Series: nuevas y temporadas en curso.
-            if not det["es_serie"] and anio_num < (ahora_espana.year - 1):
-                continue
-
             val_nota = nota_a_float(det["nota"])
-            pais = det["pais"]
+            es_top_pais = any(p in det["pais"] for p in PAISES_TOP)
 
-            # Filtrar relleno asiático (India, Corea, etc.): solo entran si son fenómenos con nota >= 6.8 y >= 300 votos
-            if any(p in pais for p in PAISES_FILTRO_ESTRICTO):
-                if val_nota is None or val_nota < 6.8 or det["votos"] < 300:
+            if val_nota is not None:
+                if val_nota < NOTA_MINIMA or det["votos"] < VOTOS_MINIMOS_CON_NOTA:
+                    continue
+            else:
+                if not (cand["es_semana"] and es_top_pais):
                     continue
 
-            # Descartar Serie B de nota baja o sin relevancia
-            if val_nota is not None and val_nota < NOTA_MINIMA:
-                continue
-            if not det["es_serie"] and not cand["es_semana"] and det["votos"] < 50:
-                continue
-
-            es_main = any(p in pais for p in PAISES_MAIN)
-            # Puntuación interna para priorizar estrenos comerciales occidentales y títulos con más impacto
-            score = (1000 if es_main else 0) + min(det["votos"], 2000) + int((val_nota or 6.5) * 50) - (idx * 10)
-
+            anio_fin = det["anio"] or cand["anio_card"]
             nombre_pelicula = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
 
+            score = (1500 if es_top_pais else 0) + min(det["votos"], 4000) + int((val_nota or 6.8) * 60) - (idx * 8)
             validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
-            time.sleep(0.35)
+            time.sleep(0.3)
 
         validos.sort(key=lambda x: x["score"], reverse=True)
         return validos[:limite_objetivo]
@@ -310,4 +307,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-        
+    
