@@ -15,14 +15,14 @@ NOTA_MINIMA_PRIORIDAD = 6.0
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
 PLATAFORMAS_CONFIG = [
-    {"nombre": "NETFLIX", "color": "🟥", "claves": ["netflix"], "fallback": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
-    {"nombre": "DISNEY+", "color": "🟦", "claves": ["disney"], "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
-    {"nombre": "MAX", "color": "🟪", "claves": ["max", "hbo"], "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
-    {"nombre": "PRIME VIDEO", "color": "🟦", "claves": ["amazon", "prime"], "fallback": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
-    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "claves": ["movistar"], "fallback": "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"},
-    {"nombre": "APPLE TV+", "color": "⬛", "claves": ["apple"], "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
-    {"nombre": "SKYSHOWTIME", "color": "🟨", "claves": ["skyshowtime"], "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
-    {"nombre": "FILMIN", "color": "🟫", "claves": ["filmin"], "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"}
+    {"nombre": "#Netflix", "claves": ["netflix"], "fallback": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
+    {"nombre": "#DisneyPlus", "claves": ["disney"], "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
+    {"nombre": "#Max", "claves": ["max", "hbo"], "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
+    {"nombre": "#PrimeVideo", "claves": ["amazon", "prime"], "fallback": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
+    {"nombre": "#MovistarPlus", "claves": ["movistar"], "fallback": "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"},
+    {"nombre": "#AppleTVPlus", "claves": ["apple"], "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
+    {"nombre": "#SkyShowtime", "claves": ["skyshowtime"], "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
+    {"nombre": "#Filmin", "claves": ["filmin"], "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"}
 ]
 
 MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
@@ -74,7 +74,7 @@ def descubrir_urls_plataformas():
                     url_final = url_menu
                     break
             if url_final != plat["fallback"]: break
-        resultado.append({"nombre": plat["nombre"], "color": plat["color"], "url": url_final})
+        resultado.append({"nombre": plat["nombre"], "url": url_final})
     return resultado
 
 def es_estreno_de_esta_semana(texto_bloque, ahora_espana):
@@ -210,11 +210,11 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
         return validos
     except Exception: return []
 
-def enviar_tarjeta_telegram(plataforma, color, item):
+def enviar_tarjeta_telegram(plataforma, item):
     if not item.get("caratula"): return False
     icono_tipo = "📺" if item.get("tipo") == "Serie" else "🎬"
     nota_texto = item.get("nota") if item.get("nota") else "Sin votos aún"
-    lineas = [f"{color} <b>{plataforma}</b>", f"{icono_tipo} <b>{item.get('tipo', 'Película')}:</b> {item['titulo']}"]
+    lineas = [f"📡 <b>{plataforma}</b>", f"{icono_tipo} <b>{item.get('tipo', 'Película')}:</b> {item['titulo']}"]
     if item.get("generos"): lineas.append(f"🎭 <b>Género:</b> {item['generos']}")
     lineas.append(f"⭐ <b>Calificación:</b> {nota_texto}")
     lineas.append(f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a>")
@@ -239,7 +239,7 @@ if __name__ == "__main__":
     resultados_totales = []
     for plat in descubrir_urls_plataformas():
         items = extraer_destacados_plataforma(plat["url"], ahora_espana)
-        if items: resultados_totales.append((plat["nombre"], plat["color"], items))
+        if items: resultados_totales.append((plat["nombre"], items))
     if not resultados_totales: sys.exit(0)
 
     limpiar_estrenos_anteriores()
@@ -248,10 +248,10 @@ if __name__ == "__main__":
     if r_cab.status_code == 200 and r_cab.json().get("ok"): apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
 
     total_publicados, apps_activas = 0, 0
-    for nombre_app, color_app, items in resultados_totales:
+    for nombre_app, items in resultados_totales:
         enviados_app = 0
         for item in items:
-            if enviar_tarjeta_telegram(nombre_app, color_app, item):
+            if enviar_tarjeta_telegram(nombre_app, item):
                 total_publicados += 1
                 enviados_app += 1
             time.sleep(1.2)
