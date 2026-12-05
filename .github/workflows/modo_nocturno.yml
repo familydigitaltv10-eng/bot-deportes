@@ -1,63 +1,31 @@
 name: Modo Nocturno Telegram
 
 on:
-  schedule:
-    # 23:00 hora España (22:00 UTC) -> Cerrar tema y poner "Buenas noches"
-    - cron: '0 22 * * *'
-    # 09:00 hora España (08:00 UTC) -> Borrar "Buenas noches", abrir tema y poner "Buenos días"
-    - cron: '0 8 * * *'
-    # 12:00 hora España (11:00 UTC) -> Borrar el "Buenos días" para dejar el chat limpio
-    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
-      accion_manual:
-        description: 'Escribe "cerrar", "abrir" o "limpiar"'
+      accion:
+        description: 'cerrar o abrir'
         required: true
         default: 'cerrar'
 
 jobs:
-  control-horario:
+  cambiar-permisos:
     runs-on: ubuntu-latest
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Recuperar ID del último mensaje
-        uses: actions/cache/restore@v4
+      - name: Configurar Python
+        uses: actions/setup-python@v5
         with:
-          path: ultimo_msg.txt
-          key: telegram-night-msg-id
+          python-version: '3.11'
 
-      - name: Instalar librería requests
+      - name: Instalar requests
         run: pip install requests
 
-      - name: Ejecutar script
+      - name: Ejecutar silencio o apertura
         env:
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.CHAT_ID }}
-          TOPIC_ID: ${{ secrets.TOPIC_ID }}
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ACCION="${{ github.event.inputs.accion_manual }}"
-          elif [ "${{ github.event.schedule }}" = "0 22 * * *" ]; then
-            ACCION="cerrar"
-          elif [ "${{ github.event.schedule }}" = "0 8 * * *" ]; then
-            ACCION="abrir"
-          else
-            ACCION="limpiar"
-          fi
-          python modo_nocturno_topic.py "$ACCION"
-
-      - name: Borrar caché previa
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh cache delete telegram-night-msg-id || true
-
-      - name: Guardar nuevo estado en caché
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ultimo_msg.txt
-          key: telegram-night-msg-id
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python modo_nocturno.py "${{ inputs.accion }}"
+        
