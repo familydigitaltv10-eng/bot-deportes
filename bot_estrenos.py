@@ -17,8 +17,8 @@ ID_TEMA = 2693
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 
-# Número de estrenos más destacados por plataforma (con su carátula oficial)
-MAX_POR_PLATAFORMA = 2
+# Máximo de 3 estrenos destacados por plataforma
+MAX_POR_PLATAFORMA = 3
 
 # Orden exacto + color corporativo + URL oficial de novedades en FilmAffinity España
 PLATAFORMAS_FA = [
@@ -122,8 +122,8 @@ def obtener_detalles_ficha(url_ficha):
         print(f"⚠️ Error leyendo ficha {url_ficha}: {e}")
         return None, "", ""
 
-def extraer_destacados_plataforma(url_plataforma, limite=2):
-    """Extrae los títulos más destacados de la página de novedades de esa plataforma en FilmAffinity."""
+def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
+    """Filtra los estrenos recientes más destacados (por relevancia/votos) de cada plataforma."""
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -131,17 +131,16 @@ def extraer_destacados_plataforma(url_plataforma, limite=2):
             return []
         soup = BeautifulSoup(r.text, "html.parser")
 
-        estrenos = []
+        candidatos = []
         vistos = set()
 
         tarjetas = soup.select(".movie-card, .top-movie, .fa-card")
-        for card in tarjetas:
+        for idx, card in enumerate(tarjetas):
             enlace = card.select_one(".mc-title a, .movie-title a, a[href*='/es/film']")
             if not enlace:
                 continue
 
             titulo = " ".join(enlace.get_text(" ", strip=True).split())
-            # Limpiar si el enlace ya traía el año pegado para formatearlo uniforme
             titulo = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
 
             href = enlace.get("href", "").strip()
@@ -152,11 +151,18 @@ def extraer_destacados_plataforma(url_plataforma, limite=2):
                 continue
             vistos.add(href)
 
-            # Año de respaldo desde la tarjeta por si falla la ficha
-            anio_card = ""
-            m_card = re.search(r"\b(19|20)\d{2}\b", card.get_text(" ", strip=True))
-            if m_card:
-                anio_card = m_card.group(0)
+            # Extraer año de la tarjeta para descartar películas antiguas de fondo de catálogo
+            texto_card = card.get_text(" ", strip=True)
+            m_card = re.search(r"\b(19|20)\d{2}\b", texto_card)
+            anio_card = int(m_card.group(0)) if m_card else anio_actual
+
+            # Extraer votos/popularidad para detectar los más destacados
+            votos = 0
+            votos_el = card.select_one(".rat-count")
+            if votos_el:
+                digitos = re.sub(r"\D", "", votos_el.get_text())
+                if digitos:
+                    votos = int(digitos)
 
             img_mini = card.select_one("img")
             caratula_mini = None
@@ -165,19 +171,34 @@ def extraer_destacados_plataforma(url_plataforma, limite=2):
                 if src.startswith("http"):
                     caratula_mini = src.replace("-msmall", "-mmed").replace("-mtiny", "-mmed")
 
-            caratula_hd, sinopsis, anio_ficha = obtener_detalles_ficha(href)
-            anio_final = anio_ficha or anio_card
-            titulo_con_anio = f"{titulo} ({anio_final})" if anio_final else titulo
+            es_estreno_reciente = anio_card >= (anio_actual - 1)
+            candidatos.append({
+                "titulo": titulo,
+                "url": href,
+                "anio_card": str(anio_card),
+                "caratula_mini": caratula_mini,
+                "es_reciente": es_estreno_reciente,
+                "votos": votos,
+                "pos": idx
+            })
+
+        # Priorizar estrenos recientes (año actual o anterior) y dentro de ellos los más destacados
+        recientes = [c for c in candidatos if c["es_reciente"]]
+        pool = recientes if recientes else candidatos
+        pool.sort(key=lambda x: (-x["votos"], x["pos"]))
+
+        estrenos = []
+        for cand in pool[:limite]:
+            caratula_hd, sinopsis, anio_ficha = obtener_detalles_ficha(cand["url"])
+            anio_final = anio_ficha or cand["anio_card"]
+            titulo_con_anio = f"{cand['titulo']} ({anio_final})" if anio_final else cand["titulo"]
 
             estrenos.append({
                 "titulo": titulo_con_anio,
-                "url": href,
-                "caratula": caratula_hd or caratula_mini,
+                "url": cand["url"],
+                "caratula": caratula_hd or cand["caratula_mini"],
                 "sinopsis": sinopsis
             })
-
-            if len(estrenos) >= limite:
-                break
             time.sleep(0.5)
 
         return estrenos
@@ -234,8 +255,8 @@ if __name__ == "__main__":
     print("Consultando estrenos destacados en FilmAffinity España...")
     resultados_totales = []
     for plat in PLATAFORMAS_FA:
-        print(f"Buscando en {plat['nombre']}...")
-        items = extraer_destacados_plataforma(plat["url"], limite=MAX_POR_PLATAFORMA)
+        print(f"Buscando destacados en {plat['nombre']}...")
+        items = extraer_destacados_plataforma(plat["url"], ahora_espana.year, limite=MAX_POR_PLATAFORMA)
         if items:
             resultados_totales.append((plat["nombre"], plat["color"], items))
 
@@ -261,7 +282,7 @@ if __name__ == "__main__":
     if r_cab.status_code == 200 and r_cab.json().get("ok"):
         apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
 
-    # 3. Enviar cada estreno destacado con su carátula, sinopsis y enlace a FilmAffinity
+    # 3. Enviar cada estreno destacado con su carátula, año, sinopsis y enlace a FilmAffinity
     for nombre_app, color_app, items in resultados_totales:
         for item in items:
             enviar_tarjeta_telegram(nombre_app, color_app, item)
@@ -270,5 +291,5 @@ if __name__ == "__main__":
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
         f.write(semana_control)
 
-    print("¡Estrenos de FilmAffinity publicados con éxito en el tema 2693!")
+    print("¡Estrenos destacados de FilmAffinity publicados con éxito en el tema 2693!")
     
