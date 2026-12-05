@@ -13,19 +13,19 @@ TOPE_MAX_SEMANA = 5
 NOTA_MINIMA = 5.0
 
 PLATAFORMAS = [
-    ("#Netflix", "https://www.filmaffinity.com/es/cat_new_netflix.html"),
-    ("#PrimeVideo", "https://www.filmaffinity.com/es/cat_new_amazon.html"),
-    ("#Max", "https://www.filmaffinity.com/es/cat_new_max.html"),
-    ("#DisneyPlus", "https://www.filmaffinity.com/es/cat_new_disney_plus.html"),
-    ("#MovistarPlus", "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"),
-    ("#AppleTVPlus", "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"),
-    ("#SkyShowtime", "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"),
-    ("#Filmin", "https://www.filmaffinity.com/es/cat_new_filmin.html")
+    ("#Netflix", "https://www.filmaffinity.com/es/rdcat.php?id=new_netflix_es"),
+    ("#PrimeVideo", "https://www.filmaffinity.com/es/rdcat.php?id=new_amazon_es"),
+    ("#Max", "https://www.filmaffinity.com/es/rdcat.php?id=new_max_es"),
+    ("#DisneyPlus", "https://www.filmaffinity.com/es/rdcat.php?id=new_disney_plus_es"),
+    ("#MovistarPlus", "https://www.filmaffinity.com/es/rdcat.php?id=new_movistar_plus_es"),
+    ("#AppleTVPlus", "https://www.filmaffinity.com/es/rdcat.php?id=new_apple_tv_plus_es"),
+    ("#SkyShowtime", "https://www.filmaffinity.com/es/rdcat.php?id=new_skyshowtime_es"),
+    ("#Filmin", "https://www.filmaffinity.com/es/rdcat.php?id=new_filmin_es")
 ]
 
 MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0", "Accept-Language": "es-ES,es;q=0.9", "Referer": "https://www.filmaffinity.com/es/"}
-BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "animación infantil"}
+BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "animación infantil", "stand-up", "showtv", "monólogo"}
 PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "irlanda", "méxico", "argentina", "suecia", "noruega", "dinamarca", "bélgica", "países bajos", "nueva zelanda"}
 PAISES_BLOQUEADOS = {"india", "corea", "turquía", "china", "japón", "tailandia", "indonesia", "filipinas", "vietnam", "malasia", "taiwán", "pakistán", "nigeria"}
 PAISES_TOP = {"estados unidos", "españa", "reino unido"}
@@ -55,17 +55,19 @@ def limpiar_estrenos_anteriores():
         except Exception: pass
     guardar_ids_anteriores([])
 
-def es_fecha_antigua(texto, ahora_espana):
+def evaluar_fecha_seccion(texto, ahora_espana):
     t = texto.lower().strip()
-    if not t or len(t) > 90: return False
+    if not t or len(t) > 90: return None
+    if re.search(r"\b(hoy|ayer)\b", t): return True
     m = re.search(r"\b(\d{1,2})\s+(?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\b", t)
-    if not m: return False
+    if not m: return None
     dia, mes = int(m.group(1)), MESES_ES[m.group(2)]
     anio = ahora_espana.year - (1 if mes == 12 and ahora_espana.month == 1 else 0)
     try:
         f_est = datetime(anio, mes, dia, tzinfo=ZoneInfo("Europe/Madrid"))
-        return (ahora_espana.date() - f_est.date()).days > 7
-    except ValueError: return False
+        dias = (ahora_espana.date() - f_est.date()).days
+        return 0 <= dias <= 7
+    except ValueError: return None
 
 def es_caratula_valida(url_img):
     return bool(url_img and url_img.startswith("http") and "noimg" not in url_img.lower())
@@ -124,10 +126,16 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
         span_nom = soup.select_one('#main-title span[itemprop="name"]')
         h1_tit = soup.select_one("#main-title")
         titulo_raw = " ".join(span_nom.get_text(" ", strip=True).split()) if span_nom else (re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", " ".join(h1_tit.get_text(" ", strip=True).split())).strip() if h1_tit else "")
+        h1_full = " ".join(h1_tit.get_text(" ", strip=True).split()) if h1_tit else titulo_raw
+
+        # Descartar especiales de TV y monólogos marcados como (TV)
+        if re.search(r"\(tv\)", h1_full, re.I):
+            return None
+
         info_el = soup.select_one("dl.movie-info")
         info_txt = info_el.get_text(" ", strip=True).lower() if info_el else ""
-        es_serie = bool(re.search(r"\((serie de tv|miniserie|tv series)\)", titulo_raw, re.I) or re.search(r"\b(serie de tv|miniserie)\b", info_txt))
-        titulo_real = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", titulo_raw, flags=re.I).strip()
+        es_serie = bool(re.search(r"\((serie de tv|miniserie|tv series)\)", h1_full, re.I) or re.search(r"\b(serie de tv|miniserie)\b", info_txt))
+        titulo_real = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", titulo_raw, flags=re.I).strip()
 
         generos_str, generos_lista = analizar_generos(soup)
         if any(b in g for g in generos_lista for b in BLOQUEADOS_GENERO) or any(b in info_txt for b in BLOQUEADOS_GENERO):
@@ -138,7 +146,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
             return None
 
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
-        texto_anio = dd_anio.get_text(" ", strip=True) if dd_anio else (h1_tit.get_text(" ", strip=True) if h1_tit else "")
+        texto_anio = dd_anio.get_text(" ", strip=True) if dd_anio else h1_full
         anios_encontrados = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", texto_anio)]
         anio = str(anios_encontrados[0]) if anios_encontrados else ""
         anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
@@ -178,6 +186,7 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
         soup = BeautifulSoup(r.text, "html.parser")
 
         candidatos, vistos = [], set()
+        en_semana_actual = None
         for el in soup.find_all(["h2", "h3", "h4", "div", "span", "a"]):
             if el.name == "a" and "/es/film" in el.get("href", ""):
                 titulo = " ".join(el.get_text(" ", strip=True).split())
@@ -186,11 +195,16 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
                 if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
                 if href in vistos: continue
                 vistos.add(href)
-                candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href})
-                if len(candidatos) >= 18: break
-            elif not el.find("a") and len(candidatos) > 0:
-                if es_fecha_antigua(el.get_text(" ", strip=True), ahora_espana):
+
+                if en_semana_actual is False:
                     break
+                if en_semana_actual is True or (en_semana_actual is None and len(candidatos) < 12):
+                    candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href})
+                if len(candidatos) >= 25: break
+            elif not el.find("a"):
+                res_fecha = evaluar_fecha_seccion(el.get_text(" ", strip=True), ahora_espana)
+                if res_fecha is not None:
+                    en_semana_actual = res_fecha
 
         validos = []
         for idx, cand in enumerate(candidatos):
@@ -205,7 +219,7 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             es_nuevo = det["anio_max"] >= ahora_espana.year
             score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 20)
 
-            nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
+            nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
             validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
             time.sleep(0.3)
@@ -271,4 +285,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-    
+        
