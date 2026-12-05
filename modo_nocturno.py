@@ -24,7 +24,7 @@ if accion == "cerrar":
     mensaje = (
         "🌙 <b>BUENAS NOCHES!!</b> 💤\n"
         
-        "🔒 <i>El chat queda cerrado temporalmente para garantizar el descanso de la comunidad.</i>\n\n"
+        "🔒 <i>El chat queda cerrado temporalmente para garantizar el descanso de todos.</i>\n\n"
         "🕘 <b>Horario de reapertura:</b> 09:00 h\n"
         "😴 ¡Que descanséis, nos leemos mañana!\n\n"
         "⭐ <b>Butaca VIP</b>"
