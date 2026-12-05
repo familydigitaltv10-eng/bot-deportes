@@ -13,7 +13,11 @@ CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 # Tema Estrenos Fin de Semana (https://t.me/c/3017550533/2693)
 ID_TEMA = 2693
 
-URL_ESPINOF_TAG = "https://www.espinof.com/tag/estrenos-de-la-semana"
+URLS_BUSQUEDA = [
+    "https://www.espinof.com/tag/estrenos-de-la-semana",
+    "https://www.espinof.com/categoria/estrenos",
+    "https://www.espinof.com/"
+]
 URL_ESPINOF_RSS = "https://www.espinof.com/feedburner.xml"
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
@@ -101,39 +105,53 @@ def limpiar_estrenos_anteriores():
 
     guardar_ids_anteriores([])
 
+def es_titulo_recopilatorio_streaming(titulo):
+    t = titulo.lower()
+    # Debe hablar de "estrenos" (en plural) o "de estreno" junto con plataformas/streaming/semana
+    tiene_estrenos = ("estrenos" in t or "de estreno" in t)
+    tiene_contexto = any(p in t for p in [
+        "netflix", "disney", "prime", "max", "hbo", "movistar",
+        "streaming", "fin de semana", "semana", "series y películas", "películas y series"
+    ])
+    return tiene_estrenos and tiene_contexto
+
 def obtener_articulo_mas_reciente():
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept-Language": "es-ES,es;q=0.9"
     }
 
-    # 1. Buscar directamente en el listado de artículos de la etiqueta de estrenos
-    r = requests.get(URL_ESPINOF_TAG, headers=headers, timeout=15)
-    r.raise_for_status()
-    soup = BeautifulSoup(r.text, "html.parser")
-
-    for a in soup.select("article a, .abstract-title a, h2 a"):
-        href = a.get("href", "").strip()
-        titulo = a.get_text(" ", strip=True)
-        # Ignorar enlaces de menú (/categoria/, /tag/, /autor/)
-        if not href.startswith("https://www.espinof.com/"):
-            continue
-        if any(x in href for x in ["/categoria/", "/tag/", "/autor/", "#"]):
-            continue
-        if len(titulo) > 20 and ("estreno" in titulo.lower() or "estreno" in href.lower()):
-            return href, titulo
-
-    # 2. Respaldo: buscar en el RSS oficial de Espinof
+    # 1. Buscar primero en el RSS oficial de Espinof (más limpio y directo)
     try:
         r_rss = requests.get(URL_ESPINOF_RSS, headers=headers, timeout=15)
-        soup_rss = BeautifulSoup(r_rss.text, "xml")
-        for item in soup_rss.find_all("item"):
-            titulo = item.title.get_text(strip=True) if item.title else ""
-            link = item.link.get_text(strip=True) if item.link else ""
-            if "estreno" in titulo.lower() and any(p in titulo.lower() for p in ["netflix", "disney", "prime", "max", "streaming", "fin de semana", "semana"]):
-                return link, titulo
+        if r_rss.status_code == 200:
+            soup_rss = BeautifulSoup(r_rss.text, "xml")
+            for item in soup_rss.find_all("item"):
+                titulo = item.title.get_text(" ", strip=True) if item.title else ""
+                link = item.link.get_text(strip=True) if item.link else ""
+                if es_titulo_recopilatorio_streaming(titulo) and link.startswith("http"):
+                    return link, titulo
     except Exception as e:
         print(f"Aviso leyendo RSS: {e}")
+
+    # 2. Buscar en las páginas de Espinof exigiendo título recopilatorio
+    for url_pag in URLS_BUSQUEDA:
+        try:
+            r = requests.get(url_pag, headers=headers, timeout=15)
+            if r.status_code != 200:
+                continue
+            soup = BeautifulSoup(r.text, "html.parser")
+            for a in soup.select("article a, h2 a, h3 a"):
+                href = a.get("href", "").strip()
+                titulo = " ".join(a.get_text(" ", strip=True).split())
+                if not href.startswith("https://www.espinof.com/"):
+                    continue
+                if any(x in href for x in ["/categoria/", "/tag/", "/autor/", "#"]):
+                    continue
+                if es_titulo_recopilatorio_streaming(titulo):
+                    return href, titulo
+        except Exception as e:
+            print(f"Aviso en {url_pag}: {e}")
 
     return None, None
 
@@ -160,17 +178,16 @@ def extraer_estrenos_articulo(url_articulo):
 
         texto_low = normalizar_nombre(texto)
 
-        # Detectar encabezado de plataforma (h2/h3/h4 o párrafo corto que sea solo el nombre de la app)
-        es_cabecera = el.name in ["h2", "h3", "h4"] or (el.name == "p" and len(texto) <= 35 and el.find(["strong", "b"]))
-        if es_cabecera and len(texto) <= 45:
+        # Detectar encabezado de plataforma
+        es_cabecera = el.name in ["h2", "h3", "h4"] or (el.name == "p" and len(texto) <= 40 and el.find(["strong", "b"]))
+        if es_cabecera and len(texto) <= 50:
             if any(p in texto_low for p in ORDEN_PLATAFORMAS):
-                # Limpiar adornos como "Estrenos en Netflix" -> "NETFLIX"
-                nombre_limpio = re.sub(r"^(estrenos\s+(en|de)\s+)", "", texto, flags=re.I).strip().upper()
+                nombre_limpio = re.sub(r"^(todos\s+los\s+)?estrenos\s+(en|de)\s+", "", texto, flags=re.I).strip().upper()
                 app_actual = nombre_limpio
                 if app_actual not in estrenos_por_app:
                     estrenos_por_app[app_actual] = []
                 continue
-            elif el.name in ["h2", "h3"] and "estreno" not in texto_low and "todos los" not in texto_low:
+            elif el.name in ["h2"] and "estreno" not in texto_low and "todos los" not in texto_low:
                 app_actual = None
 
         if not app_actual:
@@ -178,11 +195,16 @@ def extraer_estrenos_articulo(url_articulo):
 
         # Caso A: Elementos de lista <li>
         if el.name == "li" and len(texto) < 220:
-            titulo_limpio = texto.split(":")[0].strip() if ":" in texto and 3 < len(texto.split(":")[0]) <= 70 else texto
+            titulo_limpio = texto.split(":")[0].strip() if ":" in texto and 3 < len(texto.split(":")[0]) <= 75 else texto
             if titulo_limpio not in estrenos_por_app[app_actual]:
                 estrenos_por_app[app_actual].append(titulo_limpio)
 
-        # Caso B: Párrafo con título en negrita al principio (ej. "**Título** (viernes 5): sinopsis...")
+        # Caso B: Subtítulos h3/h4 de cada título dentro de una plataforma (cuando la plataforma es h2)
+        elif el.name in ["h3", "h4"] and 2 < len(texto) <= 85:
+            if texto not in estrenos_por_app[app_actual]:
+                estrenos_por_app[app_actual].append(texto)
+
+        # Caso C: Párrafo con título en negrita al principio
         elif el.name == "p":
             negrita = el.find(["strong", "b"])
             if negrita:
@@ -274,4 +296,4 @@ if __name__ == "__main__":
         print("¡Estrenos publicados con éxito en el tema 2693!")
     else:
         print("No se pudieron extraer plataformas del artículo.")
-        
+                
