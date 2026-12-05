@@ -10,40 +10,24 @@ ID_TEMA = 2693
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 TOPE_MAX_SEMANA = 5
-NOTA_MINIMA = 5.2
+NOTA_MINIMA = 5.0
 
-URLS_EDITORIALES_FA = [
-    "https://www.filmaffinity.com/es/cat_new_platforms.html",
-    "https://www.filmaffinity.com/es/streaming.php",
-    "https://www.filmaffinity.com/es/cat_new_netflix.html",
-    "https://www.filmaffinity.com/es/cat_new_amazon.html",
-    "https://www.filmaffinity.com/es/cat_new_max.html",
-    "https://www.filmaffinity.com/es/cat_new_disney_plus.html",
-    "https://www.filmaffinity.com/es/cat_new_movistar_plus.html",
-    "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html",
-    "https://www.filmaffinity.com/es/cat_new_skyshowtime.html",
-    "https://www.filmaffinity.com/es/cat_new_filmin.html"
+PLATAFORMAS = [
+    ("#Netflix", "https://www.filmaffinity.com/es/cat_new_netflix.html"),
+    ("#PrimeVideo", "https://www.filmaffinity.com/es/cat_new_amazon.html"),
+    ("#Max", "https://www.filmaffinity.com/es/cat_new_max.html"),
+    ("#DisneyPlus", "https://www.filmaffinity.com/es/cat_new_disney_plus.html"),
+    ("#MovistarPlus", "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"),
+    ("#AppleTVPlus", "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"),
+    ("#SkyShowtime", "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"),
+    ("#Filmin", "https://www.filmaffinity.com/es/cat_new_filmin.html")
 ]
 
-MAPA_PLATAFORMAS = [
-    ("#Netflix", ["netflix"]),
-    ("#PrimeVideo", ["prime video", "amazon"]),
-    ("#Max", ["max", "hbo"]),
-    ("#DisneyPlus", ["disney+", "disney plus", "disney"]),
-    ("#MovistarPlus", ["movistar plus+", "movistar+", "movistar"]),
-    ("#AppleTVPlus", ["apple tv+", "apple tv"]),
-    ("#SkyShowtime", ["skyshowtime"]),
-    ("#Filmin", ["filmin"])
-]
-
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0",
-    "Accept-Language": "es-ES,es;q=0.9",
-    "Referer": "https://www.filmaffinity.com/es/"
-}
-
-BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip"}
-PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "irlanda", "méxico", "argentina", "suecia", "noruega", "dinamarca", "bélgica", "países bajos", "nueva zelanda", "corea del sur", "japón"}
+MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0", "Accept-Language": "es-ES,es;q=0.9", "Referer": "https://www.filmaffinity.com/es/"}
+BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "animación infantil"}
+PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "irlanda", "méxico", "argentina", "suecia", "noruega", "dinamarca", "bélgica", "países bajos", "nueva zelanda"}
+PAISES_BLOQUEADOS = {"india", "corea", "turquía", "china", "japón", "tailandia", "indonesia", "filipinas", "vietnam", "malasia", "taiwán", "pakistán", "nigeria"}
 PAISES_TOP = {"estados unidos", "españa", "reino unido"}
 
 def cargar_ids_anteriores():
@@ -71,6 +55,20 @@ def limpiar_estrenos_anteriores():
         except Exception: pass
     guardar_ids_anteriores([])
 
+def fecha_es_ultima_semana(texto, ahora_espana):
+    t = texto.lower()
+    if "hoy" in t or "ayer" in t: return True
+    for m in re.finditer(r"\b(\d{1,2})\s+(?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\b", t):
+        dia, mes = int(m.group(1)), MESES_ES[m.group(2)]
+        anio = ahora_espana.year - (1 if mes == 12 and ahora_espana.month == 1 else 0)
+        try:
+            f_est = datetime(anio, mes, dia, tzinfo=ZoneInfo("Europe/Madrid"))
+            dias = (ahora_espana.date() - f_est.date()).days
+            if 0 <= dias <= 7:
+                return True
+        except ValueError: pass
+    return False
+
 def es_caratula_valida(url_img):
     return bool(url_img and url_img.startswith("http") and "noimg" not in url_img.lower())
 
@@ -94,30 +92,13 @@ def buscar_poster_espana(url_ficha):
     except Exception: pass
     return None
 
-def detectar_plataforma_en_texto(texto_lower):
-    for tag, claves in MAPA_PLATAFORMAS:
-        if any(c in texto_lower for c in claves):
-            return tag
-    return None
-
-def extraer_plataforma_ficha(soup, plat_origen):
-    for sel in [".stream-items", ".providers-container", "#stream-list", ".movie-platforms", "dl.movie-info"]:
-        bloque = soup.select_one(sel)
-        if bloque:
-            imgs_alt = " ".join((img.get("alt", "") + " " + img.get("title", "")) for img in bloque.find_all("img")).lower()
-            txt = (bloque.get_text(" ", strip=True) + " " + imgs_alt).lower()
-            plat = detectar_plataforma_en_texto(txt)
-            if plat: return plat
-    return plat_origen
-
 def extraer_pais(soup):
     for dt in soup.select("dl.movie-info dt"):
         if "país" in dt.get_text(strip=True).lower():
             dd = dt.find_next_sibling("dd")
             if dd:
-                img = dd.find("img")
-                if img and img.get("alt"): return img["alt"].strip().lower()
-                return dd.get_text(" ", strip=True).strip().lower()
+                alts = " ".join(img.get("alt", "") for img in dd.find_all("img"))
+                return (dd.get_text(" ", strip=True) + " " + alts).strip().lower()
     return ""
 
 def analizar_generos(soup):
@@ -137,7 +118,7 @@ def analizar_generos(soup):
     visibles = [g for g in todos if g.lower() not in ignorar_mostrar][:2]
     return " · ".join(visibles), [g.lower() for g in todos]
 
-def obtener_detalles_ficha(url_ficha, ahora_espana, plat_origen, es_portada_editorial):
+def obtener_detalles_ficha(url_ficha, ahora_espana):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200: return None
@@ -155,11 +136,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, plat_origen, es_portada_edit
             return None
 
         pais = extraer_pais(soup)
-        if not any(p in pais for p in PAISES_PERMITIDOS):
-            return None
-
-        plataforma = extraer_plataforma_ficha(soup, plat_origen)
-        if not plataforma:
+        if any(b in pais for b in PAISES_BLOQUEADOS) or not any(p in pais for p in PAISES_PERMITIDOS):
             return None
 
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
@@ -168,7 +145,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, plat_origen, es_portada_edit
         anio = str(anios_encontrados[0]) if anios_encontrados else ""
         anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
 
-        # Películas: solo estrenos recientes (2025/2026). Series: nuevas y temporadas en curso.
+        # Películas: solo estrenos recientes (2025/2026). Series: nuevas o temporadas nuevas de series en curso.
         if not es_serie and anio_max < (ahora_espana.year - 1):
             return None
 
@@ -189,12 +166,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, plat_origen, es_portada_edit
                 if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
         if not es_caratula_valida(caratula): return None
 
-        return {
-            "titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max,
-            "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie,
-            "tipo": ("Serie" if es_serie else "Película"), "generos": generos_str,
-            "plataforma": plataforma, "editorial": es_portada_editorial
-        }
+        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": ("Serie" if es_serie else "Película"), "generos": generos_str}
     except Exception: return None
 
 def nota_a_float(nota_str):
@@ -202,84 +174,56 @@ def nota_a_float(nota_str):
     try: return float(nota_str.replace(",", "."))
     except ValueError: return None
 
-def recolectar_estrenos(ahora_espana):
-    candidatos = {}
-    for idx_url, url_fuente in enumerate(URLS_EDITORIALES_FA):
-        es_editorial = idx_url <= 1
-        plat_url = detectar_plataforma_en_texto(url_fuente.lower())
-        try:
-            r = requests.get(url_fuente, headers=HEADERS, timeout=15)
-            if r.status_code != 200: continue
-            soup = BeautifulSoup(r.text, "html.parser")
-            enlaces = soup.select('a[href*="/es/film"]')
-            limite_scan = 45 if es_editorial else 12
-            vistos_pag = set()
-            for a in enlaces:
-                titulo = " ".join(a.get_text(" ", strip=True).split())
-                if not titulo or len(titulo) < 2: continue
-                href = a.get("href", "").strip()
-                if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
-                if href in vistos_pag: continue
-                vistos_pag.add(href)
-                if len(vistos_pag) > limite_scan: break
+def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
+    try:
+        r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
+        if r.status_code != 200: return []
+        soup = BeautifulSoup(r.text, "html.parser")
 
-                cont = a.find_parent(["div", "li", "article"])
-                plat_card = detectar_plataforma_en_texto(cont.get_text(" ", strip=True).lower()) if cont else None
-                plat_detectada = plat_card or plat_url
+        candidatos, vistos = [], set()
+        for a in soup.select('a[href*="/es/film"]'):
+            titulo = " ".join(a.get_text(" ", strip=True).split())
+            if not titulo or len(titulo) < 2: continue
+            href = a.get("href", "").strip()
+            if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
+            if href in vistos: continue
+            vistos.add(href)
 
-                if href not in candidatos:
-                    candidatos[href] = {
-                        "titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(),
-                        "url": href,
-                        "plat": plat_detectada,
-                        "editorial": es_editorial,
-                        "orden": len(candidatos)
-                    }
-                else:
-                    if es_editorial: candidatos[href]["editorial"] = True
-                    if not candidatos[href]["plat"] and plat_detectada: candidatos[href]["plat"] = plat_detectada
-        except Exception: continue
+            bloque_txt = ""
+            for p in a.find_parents(["div", "li", "article", "section"], limit=4):
+                txt = p.get_text(" ", strip=True)
+                if len(txt) < 500: bloque_txt += " " + txt
+            cab_prev = a.find_previous(["h2", "h3", "h4", "div"], string=re.compile(r"(hoy|ayer|\d{1,2}\s+(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic))", re.I))
+            if cab_prev: bloque_txt += " " + cab_prev.get_text(" ", strip=True)
 
-    agrupados = {tag: [] for tag, _ in MAPA_PLATAFORMAS}
-    for cand in candidatos.values():
-        det = obtener_detalles_ficha(cand["url"], ahora_espana, cand["plat"], cand["editorial"])
-        if not det: continue
+            if fecha_es_ultima_semana(bloque_txt, ahora_espana):
+                candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href})
+            if len(candidatos) >= 35: break
 
-        val_nota = nota_a_float(det["nota"])
-        es_top_pais = any(p in det["pais"] for p in PAISES_TOP)
-        es_corea_japon = ("corea" in det["pais"] or "japón" in det["pais"])
+        if not candidatos:
+            return []
 
-        # Corea/Japón solo entran si son fenómenos con nota >= 6.8 y >= 250 votos
-        if es_corea_japon and (val_nota is None or val_nota < 6.8 or det["votos"] < 250):
-            continue
+        validos = []
+        for idx, cand in enumerate(candidatos):
+            det = obtener_detalles_ficha(cand["url"], ahora_espana)
+            if not det: continue
 
-        if val_nota is not None and val_nota < NOTA_MINIMA:
-            continue
-
-        # Si no viene de la portada editorial principal de FilmAffinity, exigir relevancia real
-        if not det["editorial"]:
-            if val_nota is not None and det["votos"] < 40:
-                continue
-            if val_nota is None and not (es_top_pais and det["anio_max"] >= ahora_espana.year):
+            val_nota = nota_a_float(det["nota"])
+            if val_nota is not None and val_nota < NOTA_MINIMA:
                 continue
 
-        nombre_pelicula = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
-        tit_anio = f"{nombre_pelicula} ({det['anio']})" if det["anio"] else nombre_pelicula
+            es_top = any(p in det["pais"] for p in PAISES_TOP)
+            es_nuevo = det["anio_max"] >= ahora_espana.year
+            score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 15)
 
-        score = (5000 if det["editorial"] else 0) + (1500 if es_top_pais else 0) + min(det["votos"], 4000) + int((val_nota or 6.8) * 60) - (cand["orden"] * 5)
-        agrupados[det["plataforma"]].append({
-            "titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"],
-            "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score
-        })
-        time.sleep(0.25)
+            nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
+            tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
+            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
+            time.sleep(0.3)
 
-    resultados = []
-    for tag, _ in MAPA_PLATAFORMAS:
-        lista = agrupados.get(tag, [])
-        if lista:
-            lista.sort(key=lambda x: x["score"], reverse=True)
-            resultados.append((tag, lista[:TOPE_MAX_SEMANA]))
-    return resultados
+        validos.sort(key=lambda x: x["score"], reverse=True)
+        return validos[:TOPE_MAX_SEMANA]
+    except Exception: return []
 
 def enviar_tarjeta_telegram(plataforma, item):
     if not item.get("caratula"): return False
@@ -310,7 +254,10 @@ if __name__ == "__main__":
         with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
             if f.read().strip() == semana_control: sys.exit(0)
 
-    resultados_totales = recolectar_estrenos(ahora_espana)
+    resultados_totales = []
+    for nombre_plat, url_plat in PLATAFORMAS:
+        items = extraer_estrenos_plataforma(url_plat, ahora_espana)
+        if items: resultados_totales.append((nombre_plat, items))
     if not resultados_totales: sys.exit(0)
 
     limpiar_estrenos_anteriores()
@@ -335,4 +282,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-                
+    
