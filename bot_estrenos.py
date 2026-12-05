@@ -15,7 +15,7 @@ ID_TEMA = 2693
 
 URLS_BUSQUEDA = [
     "https://www.espinof.com/tag/estrenos-de-la-semana",
-    "https://www.espinof.com/categoria/estrenos",
+    "https://www.espinof.com/categoria/streaming",
     "https://www.espinof.com/"
 ]
 URL_ESPINOF_RSS = "https://www.espinof.com/feedburner.xml"
@@ -107,13 +107,13 @@ def limpiar_estrenos_anteriores():
 
 def es_titulo_recopilatorio_streaming(titulo):
     t = titulo.lower()
-    # Debe hablar de "estrenos" (en plural) o "de estreno" junto con plataformas/streaming/semana
+    if any(excluir in t for excluir in ["estrenos de cine", "podcast", "taquilla"]):
+        return False
     tiene_estrenos = ("estrenos" in t or "de estreno" in t)
-    tiene_contexto = any(p in t for p in [
-        "netflix", "disney", "prime", "max", "hbo", "movistar",
-        "streaming", "fin de semana", "semana", "series y películas", "películas y series"
+    tiene_plataformas = any(p in t for p in [
+        "netflix", "disney", "prime", "max", "hbo", "movistar", "streaming", "apple tv", "filmin"
     ])
-    return tiene_estrenos and tiene_contexto
+    return tiene_estrenos and tiene_plataformas
 
 def obtener_articulo_mas_reciente():
     headers = {
@@ -121,20 +121,23 @@ def obtener_articulo_mas_reciente():
         "Accept-Language": "es-ES,es;q=0.9"
     }
 
-    # 1. Buscar primero en el RSS oficial de Espinof (más limpio y directo)
+    # 1. Buscar primero en el RSS oficial de Espinof con html.parser
     try:
         r_rss = requests.get(URL_ESPINOF_RSS, headers=headers, timeout=15)
         if r_rss.status_code == 200:
-            soup_rss = BeautifulSoup(r_rss.text, "xml")
+            soup_rss = BeautifulSoup(r_rss.text, "html.parser")
             for item in soup_rss.find_all("item"):
                 titulo = item.title.get_text(" ", strip=True) if item.title else ""
-                link = item.link.get_text(strip=True) if item.link else ""
+                # En html.parser el contenido de <link> va justo después de la etiqueta
+                link = item.link.next_sibling.strip() if item.link and item.link.next_sibling else ""
+                if not link and item.guid:
+                    link = item.guid.get_text(strip=True)
                 if es_titulo_recopilatorio_streaming(titulo) and link.startswith("http"):
                     return link, titulo
     except Exception as e:
         print(f"Aviso leyendo RSS: {e}")
 
-    # 2. Buscar en las páginas de Espinof exigiendo título recopilatorio
+    # 2. Buscar en las páginas web de Espinof
     for url_pag in URLS_BUSQUEDA:
         try:
             r = requests.get(url_pag, headers=headers, timeout=15)
@@ -179,8 +182,8 @@ def extraer_estrenos_articulo(url_articulo):
         texto_low = normalizar_nombre(texto)
 
         # Detectar encabezado de plataforma
-        es_cabecera = el.name in ["h2", "h3", "h4"] or (el.name == "p" and len(texto) <= 40 and el.find(["strong", "b"]))
-        if es_cabecera and len(texto) <= 50:
+        es_cabecera = el.name in ["h2", "h3", "h4"] or (el.name == "p" and len(texto) <= 45 and el.find(["strong", "b"]))
+        if es_cabecera and len(texto) <= 55:
             if any(p in texto_low for p in ORDEN_PLATAFORMAS):
                 nombre_limpio = re.sub(r"^(todos\s+los\s+)?estrenos\s+(en|de)\s+", "", texto, flags=re.I).strip().upper()
                 app_actual = nombre_limpio
@@ -199,7 +202,7 @@ def extraer_estrenos_articulo(url_articulo):
             if titulo_limpio not in estrenos_por_app[app_actual]:
                 estrenos_por_app[app_actual].append(titulo_limpio)
 
-        # Caso B: Subtítulos h3/h4 de cada título dentro de una plataforma (cuando la plataforma es h2)
+        # Caso B: Subtítulos h3/h4 de cada título dentro de una plataforma
         elif el.name in ["h3", "h4"] and 2 < len(texto) <= 85:
             if texto not in estrenos_por_app[app_actual]:
                 estrenos_por_app[app_actual].append(texto)
@@ -296,4 +299,4 @@ if __name__ == "__main__":
         print("¡Estrenos publicados con éxito en el tema 2693!")
     else:
         print("No se pudieron extraer plataformas del artículo.")
-                
+        
