@@ -127,7 +127,6 @@ def buscar_poster_espana(url_ficha):
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        # Buscar bloques de pósters que indiquen "España" en el pie o atributo alt/title
         for bloque in soup.select(".movie-img-wrapper, .poster-item, figure, div"):
             texto_bloque = bloque.get_text(" ", strip=True).lower()
             img = bloque.find("img")
@@ -147,11 +146,11 @@ def buscar_poster_espana(url_ficha):
     return None
 
 def obtener_detalles_ficha(url_ficha):
-    """Entra en la ficha española de FilmAffinity para obtener año, cartel de España y votos."""
+    """Entra en la ficha española de FilmAffinity para obtener año, cartel de España, nota media y votos."""
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
-            return None, "", 0
+            return None, "", "", 0
         soup = BeautifulSoup(r.text, "html.parser")
 
         # Año oficial
@@ -167,6 +166,14 @@ def obtener_detalles_ficha(url_ficha):
                 m_anio = re.search(r"\b(19|20)\d{2}\b", h1.get_text(" ", strip=True))
                 if m_anio:
                     anio = m_anio.group(0)
+
+        # Calificación media oficial de FilmAffinity (ej. "7,4")
+        nota = ""
+        nota_el = soup.select_one('#movie-rat-avg, span[itemprop="ratingValue"]')
+        if nota_el:
+            texto_nota = nota_el.get_text(strip=True)
+            if re.match(r"^\d+([.,]\d+)?$", texto_nota):
+                nota = texto_nota.replace(".", ",")
 
         # Votos (relevancia)
         votos = 0
@@ -192,10 +199,10 @@ def obtener_detalles_ficha(url_ficha):
                 if src.startswith("http"):
                     caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
 
-        return caratula, anio, votos
+        return caratula, anio, nota, votos
     except Exception as e:
         print(f"⚠️ Error leyendo ficha {url_ficha}: {e}")
-        return None, "", 0
+        return None, "", "", 0
 
 def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
     """Extrae los estrenos recientes más destacados buscando enlaces directos de fichas en la página."""
@@ -222,7 +229,7 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
                 continue
             vistos.add(href)
 
-            titulo_limpio = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
+            titulo_limpio = re.sub(r"\s*\((19\vert{}20)\d{2}\)\s*$", "", titulo).strip()
 
             contenedor = a.find_parent(["div", "li", "article"])
             anio_card = ""
@@ -246,7 +253,7 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
         detallados = []
         for idx, cand in enumerate(candidatos):
-            caratula_es, anio_ficha, votos = obtener_detalles_ficha(cand["url"])
+            caratula_es, anio_ficha, nota, votos = obtener_detalles_ficha(cand["url"])
             anio_final = anio_ficha or cand["anio_card"]
             anio_num = int(anio_final) if anio_final.isdigit() else anio_actual
             es_reciente = anio_num >= (anio_actual - 1)
@@ -256,6 +263,7 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
                 "titulo": titulo_con_anio,
                 "url": cand["url"],
                 "caratula": caratula_es,
+                "nota": nota,
                 "es_reciente": es_reciente,
                 "votos": votos,
                 "pos": idx
@@ -272,98 +280,5 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
         return []
 
 def enviar_tarjeta_telegram(plataforma, color, item):
-    caption = (
-        f"{color} <b>{plataforma}</b>\n"
-        f"🎬 <b>{item['titulo']}</b>\n"
-        f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a> · ⭐ <b>Butaca VIP</b>"
-    )
-
-    if item["caratula"]:
-        try:
-            # Descargar la imagen con cabecera española y subirla directamente a Telegram
-            r_img = requests.get(item["caratula"], headers=HEADERS, timeout=15)
-            if r_img.status_code == 200 and len(r_img.content) > 1000:
-                url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
-                data = {
-                    "chat_id": CHAT_ID,
-                    "message_thread_id": int(ID_TEMA),
-                    "caption": caption[:1020],
-                    "parse_mode": "HTML"
-                }
-                files = {"photo": ("poster.jpg", r_img.content, "image/jpeg")}
-                r = requests.post(url_photo, data=data, files=files, timeout=20)
-                if r.status_code == 200 and r.json().get("ok"):
-                    apuntar_id_mensaje(r.json()["result"]["message_id"])
-                    return
-                else:
-                    print(f"⚠️ Error subiendo carátula de {item['titulo']}: {r.text}")
-        except Exception as e:
-            print(f"⚠️ Error descargando carátula de {item['titulo']}: {e}")
-
-    url_msg = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    payload_txt = {
-        "chat_id": CHAT_ID,
-        "message_thread_id": int(ID_TEMA),
-        "text": caption,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": False
-    }
-    r = requests.post(url_msg, json=payload_txt, timeout=10)
-    r.raise_for_status()
-    if r.json().get("ok"):
-        apuntar_id_mensaje(r.json()["result"]["message_id"])
-
-if __name__ == "__main__":
-    ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
-    semana_control = ahora_espana.strftime("%Y-W%W")
-    fecha_mostrar = ahora_espana.strftime("%d/%m/%Y")
-
-    if os.path.exists(ARCHIVO_CONTROL):
-        with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
-            if f.read().strip() == semana_control:
-                print(f"Los estrenos de esta semana ({semana_control}) ya fueron publicados.")
-                sys.exit(0)
-
-    print("Descubriendo URLs activas en FilmAffinity España...")
-    plataformas = descubrir_urls_plataformas()
-
-    resultados_totales = []
-    for plat in plataformas:
-        print(f"Buscando destacados en {plat['nombre']} ({plat['url']})...")
-        items = extraer_destacados_plataforma(plat["url"], ahora_espana.year, limite=MAX_POR_PLATAFORMA)
-        if items:
-            resultados_totales.append((plat["nombre"], plat["color"], items))
-
-    if not resultados_totales:
-        print("No se pudieron obtener estrenos de FilmAffinity.")
-        sys.exit(0)
-
-    # 1. Borrar todos los mensajes/carátulas de la semana anterior
-    limpiar_estrenos_anteriores()
-
-    # 2. Enviar cabecera semanal
-    cabecera = (
-        f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📆 {fecha_mostrar} · Selección <b>Butaca VIP</b>"
-    )
-    r_cab = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={
-        "chat_id": CHAT_ID,
-        "message_thread_id": int(ID_TEMA),
-        "text": cabecera,
-        "parse_mode": "HTML"
-    }, timeout=10)
-    if r_cab.status_code == 200 and r_cab.json().get("ok"):
-        apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
-
-    # 3. Enviar cada estreno destacado con su carátula de España, año y enlace a FilmAffinity
-    for nombre_app, color_app, items in resultados_totales:
-        for item in items:
-            enviar_tarjeta_telegram(nombre_app, color_app, item)
-            time.sleep(1.2)
-
-    with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
-        f.write(semana_control)
-
-    print("¡Estrenos destacados de FilmAffinity publicados con éxito en el tema 2693!")
-    
+    bloque_nota = f"⭐ <b>{item['nota']}</b>
+                                 
