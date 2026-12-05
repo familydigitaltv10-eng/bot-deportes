@@ -19,8 +19,7 @@ PLATAFORMAS = [
     ("#DisneyPlus", "https://www.filmaffinity.com/es/cat_new_disney_plus.html"),
     ("#MovistarPlus", "https://www.filmaffinity.com/es/cat_new_movistar.html"),
     ("#AppleTVPlus", "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"),
-    ("#SkyShowtime", "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"),
-    ("#Filmin", "https://www.filmaffinity.com/es/cat_new_filmin.html")
+    ("#SkyShowtime", "https://www.filmaffinity.com/es/cat_new_skyshowtime.html")
 ]
 
 MESES_ES = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10, "nov": 11, "dic": 12}
