@@ -15,8 +15,9 @@ ID_TEMA = 2693
 
 URLS_BUSQUEDA = [
     "https://www.espinof.com/tag/estrenos-de-la-semana",
-    "https://www.espinof.com/categoria/streaming",
-    "https://www.espinof.com/"
+    "https://www.espinof.com/tag/estrenos-en-streaming",
+    "https://www.espinof.com/search?q=estrenos+netflix+prime+disney",
+    "https://www.espinof.com/categoria/streaming"
 ]
 URL_ESPINOF_RSS = "https://www.espinof.com/feedburner.xml"
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
@@ -106,14 +107,14 @@ def limpiar_estrenos_anteriores():
     guardar_ids_anteriores([])
 
 def es_titulo_recopilatorio_streaming(titulo):
-    t = titulo.lower()
+    t = normalizar_nombre(titulo)
     if any(excluir in t for excluir in ["estrenos de cine", "podcast", "taquilla"]):
         return False
-    tiene_estrenos = ("estrenos" in t or "de estreno" in t)
-    tiene_plataformas = any(p in t for p in [
-        "netflix", "disney", "prime", "max", "hbo", "movistar", "streaming", "apple tv", "filmin"
-    ])
-    return tiene_estrenos and tiene_plataformas
+    # Exigir "estrenos" EN PLURAL (descarta "fecha de estreno" de una sola serie)
+    if "estrenos" not in t:
+        return False
+    plataformas_en_titulo = sum(1 for p in ["netflix", "disney", "prime", "max", "movistar", "apple", "skyshowtime", "filmin"] if p in t)
+    return plataformas_en_titulo >= 2 or "streaming" in t or "fin de semana" in t
 
 def obtener_articulo_mas_reciente():
     headers = {
@@ -121,14 +122,13 @@ def obtener_articulo_mas_reciente():
         "Accept-Language": "es-ES,es;q=0.9"
     }
 
-    # 1. Buscar primero en el RSS oficial de Espinof con html.parser
+    # 1. Buscar en el RSS oficial de Espinof
     try:
         r_rss = requests.get(URL_ESPINOF_RSS, headers=headers, timeout=15)
         if r_rss.status_code == 200:
             soup_rss = BeautifulSoup(r_rss.text, "html.parser")
             for item in soup_rss.find_all("item"):
                 titulo = item.title.get_text(" ", strip=True) if item.title else ""
-                # En html.parser el contenido de <link> va justo después de la etiqueta
                 link = item.link.next_sibling.strip() if item.link and item.link.next_sibling else ""
                 if not link and item.guid:
                     link = item.guid.get_text(strip=True)
@@ -137,7 +137,7 @@ def obtener_articulo_mas_reciente():
     except Exception as e:
         print(f"Aviso leyendo RSS: {e}")
 
-    # 2. Buscar en las páginas web de Espinof
+    # 2. Buscar en etiquetas y buscador de Espinof
     for url_pag in URLS_BUSQUEDA:
         try:
             r = requests.get(url_pag, headers=headers, timeout=15)
@@ -149,7 +149,7 @@ def obtener_articulo_mas_reciente():
                 titulo = " ".join(a.get_text(" ", strip=True).split())
                 if not href.startswith("https://www.espinof.com/"):
                     continue
-                if any(x in href for x in ["/categoria/", "/tag/", "/autor/", "#"]):
+                if any(x in href for x in ["/categoria/", "/tag/", "/autor/", "/search", "#"]):
                     continue
                 if es_titulo_recopilatorio_streaming(titulo):
                     return href, titulo
