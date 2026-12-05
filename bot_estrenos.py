@@ -114,9 +114,10 @@ def buscar_poster_espana(url_ficha):
 
 def extraer_generos(soup):
     generos = []
+    ignorar = {"serie de tv", "miniserie", "tv series"}
     for a in soup.select('span[itemprop="genre"] a, dd.card-genres a'):
         g = " ".join(a.get_text(" ", strip=True).split())
-        if g and g not in generos: generos.append(g)
+        if g and g.lower() not in ignorar and g not in generos: generos.append(g)
         if len(generos) >= 2: break
     if not generos:
         for dt in soup.select("dl.movie-info dt"):
@@ -125,7 +126,7 @@ def extraer_generos(soup):
                 if dd:
                     for a in dd.find_all("a"):
                         g = " ".join(a.get_text(" ", strip=True).split())
-                        if g and g not in generos: generos.append(g)
+                        if g and g.lower() not in ignorar and g not in generos: generos.append(g)
                         if len(generos) >= 2: break
                 break
     return " · ".join(generos)
@@ -133,15 +134,12 @@ def extraer_generos(soup):
 def obtener_detalles_ficha(url_ficha):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
-        if r.status_code != 200: return "", None, "", "", "Película", ""
+        if r.status_code != 200: return "", None, "", "", ""
         soup = BeautifulSoup(r.text, "html.parser")
         span_nom = soup.select_one('#main-title span[itemprop="name"]')
         h1_tit = soup.select_one("#main-title")
         titulo_raw = " ".join(span_nom.get_text(" ", strip=True).split()) if span_nom else (re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", " ".join(h1_tit.get_text(" ", strip=True).split())).strip() if h1_tit else "")
-        info_txt = soup.select_one("dl.movie-info")
-        es_serie = bool(re.search(r"\((serie de tv|miniserie|tv series)\)", titulo_raw, re.I) or (info_txt and re.search(r"\b(serie de tv|miniserie)\b", info_txt.get_text(), re.I)))
         titulo_real = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", titulo_raw, flags=re.I).strip()
-        tipo = "Serie" if es_serie else "Película"
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
         m_a = re.search(r"\b(19|20)\d{2}\b", dd_anio.get_text(strip=True)) if dd_anio else (re.search(r"\b(19|20)\d{2}\b", h1_tit.get_text(" ", strip=True)) if h1_tit else None)
         anio = m_a.group(0) if m_a else ""
@@ -158,8 +156,8 @@ def obtener_detalles_ficha(url_ficha):
             if img_tag:
                 src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
                 if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
-        return titulo_real, (caratula if es_caratula_valida(caratula) else None), anio, nota, tipo, generos
-    except Exception: return "", None, "", "", "Película", ""
+        return titulo_real, (caratula if es_caratula_valida(caratula) else None), anio, nota, generos
+    except Exception: return "", None, "", "", ""
 
 def nota_a_float(nota_str):
     if not nota_str: return None
@@ -192,14 +190,14 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
 
         validos = []
         for idx, cand in enumerate(pool):
-            tit_real, car_es, anio_f, nota, tipo, generos = obtener_detalles_ficha(cand["url"])
+            tit_real, car_es, anio_f, nota, generos = obtener_detalles_ficha(cand["url"])
             if not car_es: continue
             nombre_pelicula = re.sub(r"\s*\((serie de tv|miniserie|tv series)\)\s*", "", (tit_real or cand["titulo"]), flags=re.I).strip()
             anio_fin = anio_f or cand["anio_card"]
             tit_anio = f"{nombre_pelicula} ({anio_fin})" if anio_fin else nombre_pelicula
             val_nota = nota_a_float(nota)
             es_prioritario = (val_nota is None) or (val_nota >= NOTA_MINIMA_PRIORIDAD)
-            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": car_es, "nota": nota, "tipo": tipo, "generos": generos, "prioritario": es_prioritario, "pos": idx})
+            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": car_es, "nota": nota, "generos": generos, "prioritario": es_prioritario, "pos": idx})
             time.sleep(0.4)
 
         if len(validos) > limite_objetivo:
@@ -212,9 +210,8 @@ def extraer_destacados_plataforma(url_plataforma, ahora_espana):
 
 def enviar_tarjeta_telegram(plataforma, item):
     if not item.get("caratula"): return False
-    icono_tipo = "📺" if item.get("tipo") == "Serie" else "🎬"
     nota_texto = item.get("nota") if item.get("nota") else "Sin votos aún"
-    lineas = [f"📡 <b>{plataforma}</b>", f"{icono_tipo} <b>{item.get('tipo', 'Película')}:</b> {item['titulo']}"]
+    lineas = [f"📺 <b>{plataforma}</b>", f"🎬 <b>{item['titulo']}</b>"]
     if item.get("generos"): lineas.append(f"🎭 <b>Género:</b> {item['generos']}")
     lineas.append(f"⭐ <b>Calificación:</b> {nota_texto}")
     lineas.append(f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a>")
@@ -264,4 +261,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-            
+                
