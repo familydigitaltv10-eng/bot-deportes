@@ -1,99 +1,131 @@
 import os
-import sys
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import requests
+from bs4 import BeautifulSoup
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
-ARCHIVO_ID = "ultimo_mensaje_nocturno.txt"
+THREAD_ID = 2686  # Tema Agenda Deportiva
 
-accion = sys.argv[1].lower() if len(sys.argv) > 1 else "cerrar"
+ARCHIVO_CONTROL = "ultimo_envio.txt"
+ARCHIVO_IDS = "ids_deportes.txt"
 
-def borrar_anterior():
-    if os.path.exists(ARCHIVO_ID):
-        with open(ARCHIVO_ID, "r") as f:
-            msg_id = f.read().strip()
-        if msg_id.isdigit():
-            url_del = f"https://api.telegram.org/bot{TOKEN}/deleteMessage"
-            res_del = requests.post(url_del, json={
-                "chat_id": CHAT_ID,
-                "message_id": int(msg_id)
-            }).json()
-            print(f"Borrado mensaje {msg_id}:", res_del)
-        with open(ARCHIVO_ID, "w") as f:
-            f.write("")
+ZONA_HORARIA = ZoneInfo("Europe/Madrid")
+ahora = datetime.now(ZONA_HORARIA)
+hoy_str = ahora.strftime("%Y-%m-%d")
+fecha_titulo = ahora.strftime("%d/%m/%Y")
 
-# Acción de las 12:00 h: solo borra el mensaje de buenos días
-if accion == "limpiar":
-    borrar_anterior()
-    sys.exit(0)
+# Evitar duplicados si ya se publicó hoy
+if os.path.exists(ARCHIVO_CONTROL):
+    with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
+        if f.read().strip() == hoy_str:
+            print(f"La cartelera de {hoy_str} ya fue enviada.")
+            exit(0)
 
-# Si es "cerrar" (23:00) o "abrir" (09:00), borra primero cualquier aviso previo
-borrar_anterior()
+# Competiciones e iconos
+COMPETICIONES = {
+    "LALIGA EA SPORTS": "⚽️",
+    "CHAMPIONS LEAGUE": "🏆",
+    "1ª RFEF": "⚽️",
+    "BRASILEIRAO": "🇧🇷",
+    "LIGA SAUDÍ": "🇸🇦",
+    "NBA": "🏀",
+    "EUROLIGA": "🏀",
+    "LIGA U": "🏀",
+    "ATP": "🎾",
+    "PREMIER PADEL": "🎾",
+    "LIGA ASOBAL": "🤾‍♂️",
+    "NFL": "🏈"
+}
 
-if accion == "cerrar":
-    permisos = {
-        "can_send_messages": False,
-        "can_send_audios": False,
-        "can_send_documents": False,
-        "can_send_photos": False,
-        "can_send_videos": False,
-        "can_send_video_notes": False,
-        "can_send_voice_notes": False,
-        "can_send_polls": False,
-        "can_send_other_messages": False,
-        "can_add_web_page_previews": False,
-        "can_manage_topics": False
-    }
-    mensaje = (
-        "🌙 <b>DESCANSO NOCTURNO ACTIVADO</b> 💤\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "🔒 <i>El chat queda cerrado temporalmente para garantizar el descanso de la comunidad.</i>\n\n"
-        "🕘 <b>Horario de reapertura:</b> 09:00 h\n"
-        "😴 ¡Que descanséis, nos leemos mañana!\n\n"
-        "⭐ <b>Butaca VIP</b>"
-    )
-else:
-    permisos = {
-        "can_send_messages": True,
-        "can_send_audios": True,
-        "can_send_documents": True,
-        "can_send_photos": True,
-        "can_send_videos": True,
-        "can_send_video_notes": True,
-        "can_send_voice_notes": True,
-        "can_send_polls": True,
-        "can_send_other_messages": True,
-        "can_add_web_page_previews": True,
-        "can_manage_topics": False
-    }
-    mensaje = (
-        "☀️ <b>¡BUENOS DÍAS, COMUNIDAD!</b> ☕️\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "🔓 <i>El chat vuelve a estar abierto y operativo para todos.</i>\n\n"
-        "⚽️ Ya tenéis disponible la cartelera deportiva del día.\n"
-        "🚀 ¡Feliz jornada!\n\n"
-        "⭐ <b>Butaca VIP</b>"
-    )
+URL_MARCA = "https://www.marca.com/programacion-tv.html"
+headers = {"User-Agent": "Mozilla/5.0"}
+resp = requests.get(URL_MARCA, headers=headers, timeout=20)
+resp.encoding = "utf-8"
+soup = BeautifulSoup(resp.text, "html.parser")
 
-# 1. Aplicar permisos globales al grupo
-url_permisos = f"https://api.telegram.org/bot{TOKEN}/setChatPermissions"
-res_permisos = requests.post(url_permisos, json={
-    "chat_id": CHAT_ID,
-    "permissions": permisos
-}).json()
-print(f"Permisos ({accion}):", res_permisos)
+eventos_por_comp = {comp: [] for comp in COMPETICIONES}
 
-# 2. Publicar nuevo aviso en el tema General y guardar su ID
-url_mensaje = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-res_msg = requests.post(url_mensaje, json={
-    "chat_id": CHAT_ID,
-    "text": mensaje,
-    "parse_mode": "HTML"
-}).json()
-print(f"Mensaje ({accion}):", res_msg)
+# Rastreo de bloques de programación del día en Marca
+for item in soup.select("li, tr, .event-item, .programacion-item"):
+    texto = " ".join(item.get_text(" ", strip=True).split())
+    hora_match = re.search(r"\b([01]?\d|2[0-3]):[0-5]\d\b", texto)
+    if not hora_match:
+        continue
 
-if res_msg.get("ok"):
-    nuevo_id = str(res_msg["result"]["message_id"])
-    with open(ARCHIVO_ID, "w") as f:
-        f.write(nuevo_id)
-             
+    texto_upper = texto.upper()
+    for comp in COMPETICIONES:
+        if comp in texto_upper and len(texto) < 220:
+            hora = hora_match.group(0)
+            linea = f"🕒 <b>{hora}</b> | {texto}"
+            if linea not in eventos_por_comp[comp]:
+                eventos_por_comp[comp].append(linea)
+            break
+
+# Construir mensaje con formato visual Butaca VIP
+encabezado = (
+    f"📺 <b>AGENDA DEPORTIVA — {fecha_titulo}</b>\n"
+    f"━━━━━━━━━━━━━━━━━━━━\n\n"
+)
+
+secciones = []
+for comp, icono in COMPETICIONES.items():
+    if eventos_por_comp[comp]:
+        bloque_comp = f"{icono} <b>{comp}</b>\n" + "\n".join(eventos_por_comp[comp])
+        secciones.append(bloque_comp)
+
+if not secciones:
+    print("No se encontraron eventos para hoy todavía.")
+    exit(0)
+
+pie = "\n\n━━━━━━━━━━━━━━━━━━━━\n⭐ <b>Butaca VIP</b>"
+texto_completo = encabezado + "\n\n".join(secciones) + pie
+
+# Dividir en bloques si supera el límite de 4000 caracteres de Telegram
+bloques = []
+actual = ""
+for parte in texto_completo.split("\n\n"):
+    if len(actual) + len(parte) + 2 > 3900:
+        bloques.append(actual)
+        actual = parte
+    else:
+        actual = f"{actual}\n\n{parte}".strip() if actual else parte
+if actual:
+    bloques.append(actual)
+
+# 1. Borrar mensajes de la cartelera del día anterior
+if os.path.exists(ARCHIVO_IDS):
+    with open(ARCHIVO_IDS, "r", encoding="utf-8") as f:
+        ids_antiguos = [x.strip() for x in f if x.strip().isdigit()]
+    for msg_id in ids_antiguos:
+        requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/deleteMessage",
+            json={"chat_id": CHAT_ID, "message_id": int(msg_id)}
+        )
+
+# 2. Enviar la nueva cartelera al tema 2686 y guardar sus IDs
+nuevos_ids = []
+for bloque in bloques:
+    res = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        json={
+            "chat_id": CHAT_ID,
+            "message_thread_id": THREAD_ID,
+            "text": bloque,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True
+        }
+    ).json()
+    if res.get("ok"):
+        nuevos_ids.append(str(res["result"]["message_id"]))
+
+# 3. Guardar control de fecha e IDs enviados
+if nuevos_ids:
+    with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
+        f.write(hoy_str)
+    with open(ARCHIVO_IDS, "w", encoding="utf-8") as f:
+        f.write("\n".join(nuevos_ids))
+    print(f"Cartelera enviada ({len(nuevos_ids)} mensajes).")
+    
