@@ -19,12 +19,12 @@ PLATAFORMAS_CONFIG = [
     {"nombre": "#Max", "claves": ["max", "hbo"], "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
     {"nombre": "#DisneyPlus", "claves": ["disney"], "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
     {"nombre": "#MovistarPlus", "claves": ["movistar"], "fallback": "https://www.filmaffinity.com/es/cat_new_movistar.html"},
-    {"nombre": "#AppleTVPlus", "claves": ["apple"], "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
+    {"nombre": "#AppleTVPlus", "claves": ["apple"], "fallback": "https://www.filmaffinity.com/es/cat_apple_tv_plus.html"},
     {"nombre": "#SkyShowtime", "claves": ["skyshowtime"], "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"}
 ]
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0", "Accept-Language": "es-ES,es;q=0.9", "Referer": "https://www.filmaffinity.com/es/"}
-BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "animación infantil", "stand-up", "showtv", "monólogo"}
+BLOQUEADOS_GENERO = {"documental", "docuserie", "telefilm", "mediometraje", "cortometraje", "especial de tv", "reality", "concurso", "concierto", "videoclip", "stand-up", "showtv", "monólogo"}
 PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "alemania", "italia", "canadá", "australia", "irlanda", "méxico", "argentina", "suecia", "noruega", "dinamarca", "bélgica", "países bajos", "nueva zelanda"}
 PAISES_BLOQUEADOS = {"india", "corea", "turquía", "china", "japón", "tailandia", "indonesia", "filipinas", "vietnam", "malasia", "taiwán", "pakistán", "nigeria"}
 PAISES_TOP = {"estados unidos", "españa", "reino unido"}
@@ -62,7 +62,7 @@ def descubrir_urls_plataformas():
             soup = BeautifulSoup(r.text, "html.parser")
             for a in soup.find_all("a", href=True):
                 href, texto = a["href"].strip(), a.get_text(" ", strip=True).lower()
-                if "cat_new_" in href:
+                if "cat_new_" in href or "cat_apple" in href:
                     full_url = href if href.startswith("http") else ("https://www.filmaffinity.com" + href if href.startswith("/") else "https://www.filmaffinity.com/es/" + href)
                     urls_detectadas[texto + " " + full_url.lower()] = full_url
     except Exception: pass
@@ -127,10 +127,12 @@ def analizar_generos(soup):
     visibles = [g for g in todos if g.lower() not in ignorar_mostrar][:2]
     return " · ".join(visibles), [g.lower() for g in todos]
 
-def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
+def obtener_detalles_ficha(url_ficha, titulo_listado, ahora_espana, pista_nueva_temp=False):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
-        if r.status_code != 200: return None
+        if r.status_code != 200:
+            print(f"  [DESCARTADO] {titulo_listado} -> HTTP {r.status_code} al abrir ficha")
+            return None
         soup = BeautifulSoup(r.text, "html.parser")
         span_nom = soup.select_one('#main-title span[itemprop="name"]')
         h1_tit = soup.select_one("#main-title")
@@ -138,6 +140,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
         h1_full = " ".join(h1_tit.get_text(" ", strip=True).split()) if h1_tit else titulo_raw
 
         if re.search(r"\(tv\)", h1_full, re.I):
+            print(f"  [DESCARTADO] {titulo_listado} -> Especial/Monólogo marcado como (TV)")
             return None
 
         info_el = soup.select_one("dl.movie-info")
@@ -149,10 +152,12 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
         titulo_real = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", titulo_raw, flags=re.I).strip()
 
         if any(b in g for g in generos_lista for b in BLOQUEADOS_GENERO) or any(b in info_txt for b in BLOQUEADOS_GENERO):
+            print(f"  [DESCARTADO] {titulo_real or titulo_listado} -> Género/formato bloqueado ({generos_str or 'info'})")
             return None
 
         pais = extraer_pais(soup)
         if any(b in pais for b in PAISES_BLOQUEADOS) or not any(p in pais for p in PAISES_PERMITIDOS):
+            print(f"  [DESCARTADO] {titulo_real or titulo_listado} -> País no permitido ({pais or 'sin país'})")
             return None
 
         dd_anio = soup.select_one('dd[itemprop="datePublished"]')
@@ -163,6 +168,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
         anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
 
         if not es_serie and anio_max < (ahora_espana.year - 1):
+            print(f"  [DESCARTADO] {titulo_real or titulo_listado} -> Película antigua ({anio_max})")
             return None
 
         if es_miniserie:
@@ -188,20 +194,27 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
             if img_tag:
                 src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
                 if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
-        if not es_caratula_valida(caratula): return None
+        if not es_caratula_valida(caratula):
+            print(f"  [DESCARTADO] {titulo_real or titulo_listado} -> Sin carátula válida")
+            return None
 
         return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": tipo_texto, "generos": generos_str}
-    except Exception: return None
+    except Exception as e:
+        print(f"  [DESCARTADO] {titulo_listado} -> Error: {e}")
+        return None
 
 def nota_a_float(nota_str):
     if not nota_str: return None
     try: return float(nota_str.replace(",", "."))
     except ValueError: return None
 
-def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
+def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana):
+    print(f"\n=== Analizando {nombre_plat} ({url_plataforma}) ===")
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
-        if r.status_code != 200: return []
+        if r.status_code != 200:
+            print(f"  [ERROR] HTTP {r.status_code} en página de plataforma")
+            return []
         soup = BeautifulSoup(r.text, "html.parser")
 
         candidatos, vistos = [], set()
@@ -218,11 +231,12 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             pista_temp = bool(re.search(r"\b(temporada|temp\.|t\d+|nuevos episodios|parte \d+)\b", txt_cont))
 
             candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href, "pista_temp": pista_temp})
-            if len(candidatos) >= 14: break
+            if len(candidatos) >= 20: break
 
+        print(f"  Candidatos encontrados en listado: {len(candidatos)}")
         validos = []
         for idx, cand in enumerate(candidatos):
-            det = obtener_detalles_ficha(cand["url"], ahora_espana, cand["pista_temp"])
+            det = obtener_detalles_ficha(cand["url"], cand["titulo"], ahora_espana, cand["pista_temp"])
             if not det: continue
 
             val_nota = nota_a_float(det["nota"])
@@ -230,18 +244,25 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             es_nuevo = det["anio_max"] >= ahora_espana.year
 
             if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 50 and not (es_nuevo and es_top):
+                print(f"  [DESCARTADO] {det['titulo_real']} -> Nota baja ({det['nota']} con {det['votos']} votos)")
                 continue
 
             score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 25)
-
             nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
+            print(f"  [OK] {tit_anio} | {det['tipo']} | Nota: {det['nota'] or 'Sin votos'} | Score: {score}")
             validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
             time.sleep(0.3)
 
         validos.sort(key=lambda x: x["score"], reverse=True)
-        return validos[:TOPE_MAX_SEMANA]
-    except Exception: return []
+        elegidos = validos[:TOPE_MAX_SEMANA]
+        if len(validos) > TOPE_MAX_SEMANA:
+            for sobra in validos[TOPE_MAX_SEMANA:]:
+                print(f"  [DESCARTADO] {sobra['titulo']} -> Fuera del Top {TOPE_MAX_SEMANA} (Score: {sobra['score']})")
+        return elegidos
+    except Exception as e:
+        print(f"  [ERROR] Excepción en {nombre_plat}: {e}")
+        return []
 
 def enviar_tarjeta_telegram(plataforma, item):
     if not item.get("caratula"): return False
@@ -257,12 +278,17 @@ def enviar_tarjeta_telegram(plataforma, item):
     caption = "\n".join(lineas)
     try:
         r_img = requests.get(item["caratula"], headers=HEADERS, timeout=15)
-        if r_img.status_code != 200 or len(r_img.content) <= 1000: return False
+        if r_img.status_code != 200 or len(r_img.content) <= 1000:
+            print(f"  [ERROR ENVÍO] {item['titulo']} -> Imagen inválida (HTTP {r_img.status_code}, {len(r_img.content)} bytes)")
+            return False
         r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "caption": caption[:1020], "parse_mode": "HTML"}, files={"photo": ("poster.jpg", r_img.content, "image/jpeg")}, timeout=20)
         if r.status_code == 200 and r.json().get("ok"):
             apuntar_id_mensaje(r.json()["result"]["message_id"])
             return True
-    except Exception: pass
+        else:
+            print(f"  [ERROR TELEGRAM] {item['titulo']} -> {r.text}")
+    except Exception as e:
+        print(f"  [ERROR ENVÍO] {item['titulo']} -> {e}")
     return False
 
 if __name__ == "__main__":
@@ -270,13 +296,17 @@ if __name__ == "__main__":
     semana_control = ahora_espana.strftime("%Y-W%W")
     if os.path.exists(ARCHIVO_CONTROL):
         with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
-            if f.read().strip() == semana_control: sys.exit(0)
+            if f.read().strip() == semana_control:
+                print(f"Semana {semana_control} ya publicada. Salida.")
+                sys.exit(0)
 
     resultados_totales = []
     for nombre_plat, url_plat in descubrir_urls_plataformas():
-        items = extraer_estrenos_plataforma(url_plat, ahora_espana)
+        items = extraer_estrenos_plataforma(nombre_plat, url_plat, ahora_espana)
         if items: resultados_totales.append((nombre_plat, items))
-    if not resultados_totales: sys.exit(0)
+    if not resultados_totales:
+        print("No se encontraron estrenos válidos en ninguna plataforma.")
+        sys.exit(0)
 
     limpiar_estrenos_anteriores()
     cabecera = f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n━━━━━━━━━━━━━━━━━━━━\n📆 {ahora_espana.strftime('%d/%m/%Y')}"
@@ -300,4 +330,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-    
+        
