@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import json
+import time
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
@@ -22,6 +23,9 @@ URLS_BUSQUEDA = [
 URL_ESPINOF_RSS = "https://www.espinof.com/feedburner.xml"
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
+
+# Máximo de estrenos destacados por plataforma para mantener el canal limpio y visual
+MAX_DESTACADOS_POR_APP = 2
 
 COLOR_PLATAFORMA = {
     "netflix": "🟥",
@@ -110,7 +114,6 @@ def es_titulo_recopilatorio_streaming(titulo):
     t = normalizar_nombre(titulo)
     if any(excluir in t for excluir in ["estrenos de cine", "podcast", "taquilla"]):
         return False
-    # Exigir "estrenos" EN PLURAL (descarta "fecha de estreno" de una sola serie)
     if "estrenos" not in t:
         return False
     plataformas_en_titulo = sum(1 for p in ["netflix", "disney", "prime", "max", "movistar", "apple", "skyshowtime", "filmin"] if p in t)
@@ -122,7 +125,6 @@ def obtener_articulo_mas_reciente():
         "Accept-Language": "es-ES,es;q=0.9"
     }
 
-    # 1. Buscar en el RSS oficial de Espinof
     try:
         r_rss = requests.get(URL_ESPINOF_RSS, headers=headers, timeout=15)
         if r_rss.status_code == 200:
@@ -137,7 +139,6 @@ def obtener_articulo_mas_reciente():
     except Exception as e:
         print(f"Aviso leyendo RSS: {e}")
 
-    # 2. Buscar en etiquetas y buscador de Espinof
     for url_pag in URLS_BUSQUEDA:
         try:
             r = requests.get(url_pag, headers=headers, timeout=15)
@@ -158,7 +159,58 @@ def obtener_articulo_mas_reciente():
 
     return None, None
 
-def extraer_estrenos_articulo(url_articulo):
+def limpiar_titulo_busqueda(titulo):
+    # Quita comillas, temporada y paréntesis de fecha para buscar la carátula limpia
+    t = re.sub(r"\(.*?\)", "", titulo)
+    t = re.sub(r"temporada\s+\d+|t\d+", "", t, flags=re.I)
+    t = t.replace("'", "").replace('"', "").replace("«", "").replace("»", "")
+    return t.strip()
+
+def buscar_caratula_respaldo(titulo):
+    limpio = limpiar_titulo_busqueda(titulo)
+    if len(limpio) < 2:
+        return None
+
+    # 1. Buscar póster en iTunes Search API (películas y series en alta resolución)
+    try:
+        r = requests.get(
+            "https://itunes.apple.com/search",
+            params={"term": limpio, "country": "es", "limit": 1},
+            timeout=6
+        )
+        if r.status_code == 200:
+            resultados = r.json().get("results", [])
+            if resultados and resultados[0].get("artworkUrl100"):
+                return resultados[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
+    except Exception:
+        pass
+
+    # 2. Buscar póster en TVMaze (series)
+    try:
+        r = requests.get(
+            "https://api.tvmaze.com/singlesearch/shows",
+            params={"q": limpio},
+            timeout=6
+        )
+        if r.status_code == 200:
+            img = r.json().get("image") or {}
+            return img.get("original") or img.get("medium")
+    except Exception:
+        pass
+
+    return None
+
+def extraer_url_imagen_nodo(nodo):
+    img = nodo.find("img") if nodo else None
+    if not img:
+        return None
+    for attr in ["data-src", "data-lazy-src", "src"]:
+        val = img.get(attr, "").strip()
+        if val.startswith("http") and not val.endswith(".svg") and "avatar" not in val.lower():
+            return val
+    return None
+
+def extraer_destacados_articulo(url_articulo):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept-Language": "es-ES,es;q=0.9"
@@ -171,108 +223,142 @@ def extraer_estrenos_articulo(url_articulo):
     if not cuerpo:
         return {}
 
-    estrenos_por_app = {}
+    destacados_por_app = {}
     app_actual = None
+    item_actual = None
 
-    for el in cuerpo.find_all(["h2", "h3", "h4", "li", "p"]):
+    for el in cuerpo.find_all(["h2", "h3", "h4", "p", "figure", "picture", "div", "li"]):
+        # Ignorar listas de relleno ("Todos los estrenos...") si ya tenemos destacados en esa app
+        if el.name == "li":
+            if app_actual and len(destacados_por_app.get(app_actual, [])) == 0:
+                texto_li = " ".join(el.get_text(" ", strip=True).split())
+                if 3 < len(texto_li) < 160:
+                    tit = texto_li.split(":")[0].strip() if ":" in texto_li and len(texto_li.split(":")[0]) <= 70 else texto_li
+                    destacados_por_app[app_actual].append({"titulo": tit, "sinopsis": "", "imagen": None})
+            continue
+
+        # Capturar imagen si estamos dentro de la ficha de un estreno destacado
+        if el.name in ["figure", "picture", "div"] and item_actual and not item_actual["imagen"]:
+            img_url = extraer_url_imagen_nodo(el)
+            if img_url:
+                item_actual["imagen"] = img_url
+            continue
+
         texto = " ".join(el.get_text(" ", strip=True).split())
         if not texto or len(texto) < 3:
             continue
 
         texto_low = normalizar_nombre(texto)
 
-        # Detectar encabezado de plataforma
-        es_cabecera = el.name in ["h2", "h3", "h4"] or (el.name == "p" and len(texto) <= 45 and el.find(["strong", "b"]))
-        if es_cabecera and len(texto) <= 55:
-            if any(p in texto_low for p in ORDEN_PLATAFORMAS):
-                nombre_limpio = re.sub(r"^(todos\s+los\s+)?estrenos\s+(en|de)\s+", "", texto, flags=re.I).strip().upper()
-                app_actual = nombre_limpio
-                if app_actual not in estrenos_por_app:
-                    estrenos_por_app[app_actual] = []
-                continue
-            elif el.name in ["h2"] and "estreno" not in texto_low and "todos los" not in texto_low:
-                app_actual = None
+        # 1. Detectar encabezado de PLATAFORMA
+        es_cabecera_app = el.name in ["h2", "h3"] and len(texto) <= 45 and any(p in texto_low for p in ORDEN_PLATAFORMAS)
+        if es_cabecera_app:
+            nombre_limpio = re.sub(r"^(todos\s+los\s+)?estrenos\s+(en|de)\s+", "", texto, flags=re.I).strip().upper()
+            app_actual = nombre_limpio
+            item_actual = None
+            if app_actual not in destacados_por_app:
+                destacados_por_app[app_actual] = []
+            continue
 
         if not app_actual:
             continue
 
-        # Caso A: Elementos de lista <li>
-        if el.name == "li" and len(texto) < 220:
-            titulo_limpio = texto.split(":")[0].strip() if ":" in texto and 3 < len(texto.split(":")[0]) <= 75 else texto
-            if titulo_limpio not in estrenos_por_app[app_actual]:
-                estrenos_por_app[app_actual].append(titulo_limpio)
+        # Si el artículo pasa a una sección general que no es plataforma, cerramos
+        if el.name == "h2" and not any(p in texto_low for p in ORDEN_PLATAFORMAS):
+            app_actual = None
+            item_actual = None
+            continue
 
-        # Caso B: Subtítulos h3/h4 de cada título dentro de una plataforma
-        elif el.name in ["h3", "h4"] and 2 < len(texto) <= 85:
-            if texto not in estrenos_por_app[app_actual]:
-                estrenos_por_app[app_actual].append(texto)
+        # 2. Detectar TÍTULO DESTACADO (subtítulo h3/h4 dentro de la plataforma)
+        if el.name in ["h3", "h4"] and 2 < len(texto) <= 95:
+            if "todos los estrenos" in texto_low or "más estrenos" in texto_low:
+                item_actual = None
+                continue
+            if len(destacados_por_app[app_actual]) < MAX_DESTACADOS_POR_APP:
+                item_actual = {"titulo": texto, "sinopsis": "", "imagen": None}
+                destacados_por_app[app_actual].append(item_actual)
+            else:
+                item_actual = None
+            continue
 
-        # Caso C: Párrafo con título en negrita al principio
-        elif el.name == "p":
-            negrita = el.find(["strong", "b"])
-            if negrita:
-                tit_neg = " ".join(negrita.get_text(" ", strip=True).split()).rstrip(":.-")
-                if 2 < len(tit_neg) <= 75 and normalizar_nombre(tit_neg) not in ORDEN_PLATAFORMAS:
-                    if tit_neg not in estrenos_por_app[app_actual]:
-                        estrenos_por_app[app_actual].append(tit_neg)
+        # 3. Capturar imagen incrustada dentro de un <p>
+        if el.name == "p" and item_actual and not item_actual["imagen"]:
+            img_url = extraer_url_imagen_nodo(el)
+            if img_url:
+                item_actual["imagen"] = img_url
 
-    return {k: v for k, v in estrenos_por_app.items() if v}
+        # 4. Capturar el primer párrafo de sinopsis del estreno destacado
+        if el.name == "p" and item_actual and not item_actual["sinopsis"] and len(texto) > 35:
+            if not texto_low.startswith(("crítica", "ver en", "en espinof")):
+                resumen = texto if len(texto) <= 260 else texto[:257].rsplit(" ", 1)[0] + "..."
+                item_actual["sinopsis"] = resumen
 
-def _post_telegram(texto):
-    url_api = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    payload = {
+    return {k: v[:MAX_DESTACADOS_POR_APP] for k, v in destacados_por_app.items() if v}
+
+def _enviar_tarjeta_estreno(app, item, url_articulo):
+    color = obtener_color_plataforma(app)
+    titulo = item["titulo"]
+    sinopsis = item.get("sinopsis", "")
+    imagen = item.get("imagen") or buscar_caratula_respaldo(titulo)
+
+    caption = f"{color} <b>{app}</b>\n🎬 <b>{titulo}</b>\n"
+    if sinopsis:
+        caption += f"\n📝 <i>{sinopsis}</i>\n"
+    caption += f"\n🔗 <a href='{url_articulo}'>Ficha completa</a> · ⭐ <b>Butaca VIP</b>"
+
+    # Si tenemos carátula, enviamos foto con pie de foto (sendPhoto)
+    if imagen:
+        url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
+        payload = {
+            "chat_id": CHAT_ID,
+            "message_thread_id": int(ID_TEMA),
+            "photo": imagen,
+            "caption": caption[:1020],
+            "parse_mode": "HTML"
+        }
+        r = requests.post(url_photo, json=payload, timeout=15)
+        if r.status_code == 200 and r.json().get("ok"):
+            apuntar_id_mensaje(r.json()["result"]["message_id"])
+            return
+        else:
+            print(f"⚠️ Fallo enviando carátula de '{titulo}' ({r.text}), enviando texto...")
+
+    # Respaldo en texto si no hubiera imagen válida
+    url_msg = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    payload_txt = {
         "chat_id": CHAT_ID,
         "message_thread_id": int(ID_TEMA),
-        "text": texto,
+        "text": caption,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
-    r = requests.post(url_api, json=payload, timeout=10)
-    if r.status_code != 200:
-        print(f"❌ ERROR TELEGRAM [{r.status_code}]: {r.text}")
+    r = requests.post(url_msg, json=payload_txt, timeout=10)
     r.raise_for_status()
+    if r.json().get("ok"):
+        apuntar_id_mensaje(r.json()["result"]["message_id"])
 
-    datos = r.json()
-    if datos.get("ok"):
-        apuntar_id_mensaje(datos["result"]["message_id"])
-
-def enviar_estrenos_telegram(estrenos_por_app, url_articulo, ahora):
+def publicar_destacados_telegram(destacados_por_app, url_articulo, ahora):
     fecha_str = ahora.strftime("%d/%m/%Y")
     cabecera = (
-        f"🍿 <b>ESTRENOS DEL FIN DE SEMANA</b> 🎬\n"
+        f"🍿 <b>ESTRENOS DESTACADOS DEL FIN DE SEMANA</b> 🎬\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📆 Semana del {fecha_str}\n\n"
+        f"📆 Semana del {fecha_str} · Selección <b>Butaca VIP</b>"
     )
-    pie = (
-        f"\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"🔗 <a href='{url_articulo}'>Ver sinopsis y detalles completos</a>\n"
-        f"⭐ <b>Butaca VIP</b>"
-    )
+    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={
+        "chat_id": CHAT_ID,
+        "message_thread_id": int(ID_TEMA),
+        "text": cabecera,
+        "parse_mode": "HTML"
+    }, timeout=10)
+    if r.status_code == 200 and r.json().get("ok"):
+        apuntar_id_mensaje(r.json()["result"]["message_id"])
 
-    apps_ordenadas = sorted(estrenos_por_app.keys(), key=obtener_prioridad_plataforma)
+    apps_ordenadas = sorted(destacados_por_app.keys(), key=obtener_prioridad_plataforma)
 
-    secciones = []
     for app in apps_ordenadas:
-        titulos = estrenos_por_app[app]
-        color = obtener_color_plataforma(app)
-        lista_txt = "\n".join([f"  • {t}" for t in titulos[:15]])
-        secciones.append(f"{color} <b>{app}</b>\n{lista_txt}")
-
-    bloques = []
-    actual = ""
-    for sec in secciones:
-        if len(actual) + len(sec) + len(cabecera) + len(pie) > 3800:
-            bloques.append(actual.strip())
-            actual = sec + "\n\n"
-        else:
-            actual += sec + "\n\n"
-    if actual.strip():
-        bloques.append(actual.strip())
-
-    total = len(bloques)
-    for i, bloque in enumerate(bloques, start=1):
-        sub = f"<i>(Parte {i} de {total})</i>\n\n" if total > 1 else ""
-        _post_telegram(cabecera + sub + bloque + pie)
+        for item in destacados_por_app[app]:
+            _enviar_tarjeta_estreno(app, item, url_articulo)
+            time.sleep(1.2)  # Pausa breve para mantener el orden exacto y evitar límites de Telegram
 
 if __name__ == "__main__":
     ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
@@ -288,15 +374,15 @@ if __name__ == "__main__":
                 print("Este listado semanal de estrenos ya fue publicado.")
                 sys.exit(0)
 
-    print(f"Extrayendo estrenos desde: {titulo_art} ({url_art})")
-    estrenos = extraer_estrenos_articulo(url_art)
+    print(f"Extrayendo estrenos destacados desde: {titulo_art} ({url_art})")
+    destacados = extraer_destacados_articulo(url_art)
 
-    if estrenos:
+    if destacados:
         limpiar_estrenos_anteriores()
-        enviar_estrenos_telegram(estrenos, url_art, ahora_espana)
+        publicar_destacados_telegram(destacados, url_art, ahora_espana)
         with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
             f.write(url_art)
-        print("¡Estrenos publicados con éxito en el tema 2693!")
+        print("¡Estrenos destacados con carátula publicados con éxito en el tema 2693!")
     else:
-        print("No se pudieron extraer plataformas del artículo.")
-        
+        print("No se pudieron extraer estrenos destacados del artículo.")
+    
