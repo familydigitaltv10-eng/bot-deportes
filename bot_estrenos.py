@@ -127,7 +127,7 @@ def analizar_generos(soup):
     visibles = [g for g in todos if g.lower() not in ignorar_mostrar][:2]
     return " · ".join(visibles), [g.lower() for g in todos]
 
-def obtener_detalles_ficha(url_ficha, ahora_espana):
+def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200: return None
@@ -157,10 +157,17 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
         texto_anio = dd_anio.get_text(" ", strip=True) if dd_anio else h1_full
         anios_encontrados = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", texto_anio)]
         anio = str(anios_encontrados[0]) if anios_encontrados else ""
+        anio_min = min(anios_encontrados) if anios_encontrados else ahora_espana.year
         anio_max = max(anios_encontrados) if anios_encontrados else ahora_espana.year
 
         if not es_serie and anio_max < (ahora_espana.year - 1):
             return None
+
+        if es_serie:
+            es_nueva_temp = pista_nueva_temp or (anio_min < (ahora_espana.year - 1)) or len(anios_encontrados) > 1
+            tipo_texto = "Serie (Nueva temporada)" if es_nueva_temp else "Serie"
+        else:
+            tipo_texto = "Película"
 
         nota_el = soup.select_one('#movie-rat-avg, span[itemprop="ratingValue"]')
         t_nota = nota_el.get_text(strip=True) if nota_el else ""
@@ -179,7 +186,7 @@ def obtener_detalles_ficha(url_ficha, ahora_espana):
                 if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
         if not es_caratula_valida(caratula): return None
 
-        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": ("Serie" if es_serie else "Película"), "generos": generos_str}
+        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": tipo_texto, "generos": generos_str}
     except Exception: return None
 
 def nota_a_float(nota_str):
@@ -201,12 +208,17 @@ def extraer_estrenos_plataforma(url_plataforma, ahora_espana):
             if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
             if href in vistos: continue
             vistos.add(href)
-            candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href})
+
+            cont = a.find_parent(["div", "li", "article"])
+            txt_cont = cont.get_text(" ", strip=True).lower() if cont else ""
+            pista_temp = bool(re.search(r"\b(temporada|temp\.|t\d+|nuevos episodios|parte \d+)\b", txt_cont))
+
+            candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href, "pista_temp": pista_temp})
             if len(candidatos) >= 14: break
 
         validos = []
         for idx, cand in enumerate(candidatos):
-            det = obtener_detalles_ficha(cand["url"], ahora_espana)
+            det = obtener_detalles_ficha(cand["url"], ahora_espana, cand["pista_temp"])
             if not det: continue
 
             val_nota = nota_a_float(det["nota"])
@@ -284,4 +296,3 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-            
