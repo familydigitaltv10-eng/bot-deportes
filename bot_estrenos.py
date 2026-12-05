@@ -22,16 +22,16 @@ MAX_POR_PLATAFORMA = 3
 
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
-# Orden exacto + color corporativo + palabras clave para localizar su URL real en FilmAffinity
+# Orden exacto + color corporativo + palabras clave para localizar su URL real en FilmAffinity España
 PLATAFORMAS_CONFIG = [
-    {"nombre": "NETFLIX",        "color": "🟥", "claves": ["netflix"],                    "fallback": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
-    {"nombre": "DISNEY+",        "color": "🟦", "claves": ["disney"],                     "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
-    {"nombre": "MAX",            "color": "🟪", "claves": ["max", "hbo"],                 "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
-    {"nombre": "PRIME VIDEO",    "color": "🟦", "claves": ["amazon", "prime"],            "fallback": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
-    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "claves": ["movistar"],                   "fallback": "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"},
-    {"nombre": "APPLE TV+",      "color": "⬛", "claves": ["apple"],                      "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
-    {"nombre": "SKYSHOWTIME",    "color": "🟨", "claves": ["skyshowtime"],                "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
-    {"nombre": "FILMIN",         "color": "🟫", "claves": ["filmin"],                     "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"},
+    {"nombre": "NETFLIX",        "color": "🟥", "claves": ["netflix"],         "fallback": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
+    {"nombre": "DISNEY+",        "color": "🟦", "claves": ["disney"],          "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
+    {"nombre": "MAX",            "color": "🟪", "claves": ["max", "hbo"],      "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
+    {"nombre": "PRIME VIDEO",    "color": "🟦", "claves": ["amazon", "prime"], "fallback": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
+    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "claves": ["movistar"],        "fallback": "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"},
+    {"nombre": "APPLE TV+",      "color": "⬛", "claves": ["apple"],           "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
+    {"nombre": "SKYSHOWTIME",    "color": "🟨", "claves": ["skyshowtime"],     "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
+    {"nombre": "FILMIN",         "color": "🟫", "claves": ["filmin"],          "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"},
 ]
 
 HEADERS = {
@@ -80,7 +80,7 @@ def limpiar_estrenos_anteriores():
     guardar_ids_anteriores([])
 
 def descubrir_urls_plataformas():
-    """Lee el menú real de FilmAffinity para obtener las URLs exactas de novedades de cada plataforma."""
+    """Lee el menú real de FilmAffinity España para obtener las URLs exactas de novedades de cada plataforma."""
     urls_detectadas = {}
     try:
         r = requests.get(URL_BASE_FA, headers=HEADERS, timeout=15)
@@ -113,11 +113,11 @@ def descubrir_urls_plataformas():
     return resultado
 
 def obtener_detalles_ficha(url_ficha):
-    """Entra en la ficha de FilmAffinity para obtener año, carátula HD, sinopsis y votos."""
+    """Entra en la ficha española de FilmAffinity para obtener año, carátula oficial en España y votos."""
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
-            return None, "", "", 0
+            return None, "", 0
         soup = BeautifulSoup(r.text, "html.parser")
 
         # Año oficial
@@ -142,28 +142,28 @@ def obtener_detalles_ficha(url_ficha):
             if digitos:
                 votos = int(digitos)
 
-        # Carátula grande oficial
+        # Priorizar el póster principal publicado en la edición española (#movie-main-image-container)
         caratula = None
-        og_img = soup.find("meta", property="og:image")
-        if og_img and og_img.get("content", "").startswith("http"):
-            caratula = og_img["content"].strip()
-        else:
+        link_poster = soup.select_one("#movie-main-image-container a.lightbox, #movie-main-image-container a[href*='pics.filmaffinity.com']")
+        if link_poster and link_poster.get("href", "").startswith("http"):
+            caratula = link_poster["href"].strip()
+
+        if not caratula:
             img_tag = soup.select_one("#movie-main-image-container img")
             if img_tag:
-                caratula = img_tag.get("src") or img_tag.get("data-src")
+                src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
+                if src.startswith("http"):
+                    caratula = re.sub(r"-(msmall|mmed|mtiny)\.jpg", "-large.jpg", src)
 
-        # Sinopsis oficial
-        sinopsis = ""
-        dd_sinopsis = soup.select_one('dd[itemprop="description"]')
-        if dd_sinopsis:
-            texto = " ".join(dd_sinopsis.get_text(" ", strip=True).split())
-            texto = re.sub(r"\(FILMAFFINITY\)\s*$", "", texto, flags=re.I).strip()
-            sinopsis = texto if len(texto) <= 280 else texto[:277].rsplit(" ", 1)[0] + "..."
+        if not caratula:
+            og_img = soup.find("meta", property="og:image")
+            if og_img and og_img.get("content", "").startswith("http"):
+                caratula = og_img["content"].strip()
 
-        return caratula, sinopsis, anio, votos
+        return caratula, anio, votos
     except Exception as e:
         print(f"⚠️ Error leyendo ficha {url_ficha}: {e}")
-        return None, "", "", 0
+        return None, "", 0
 
 def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
     """Extrae los estrenos recientes más destacados buscando enlaces directos de fichas en la página."""
@@ -177,7 +177,6 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
         candidatos = []
         vistos = set()
 
-        # Buscar cualquier enlace a ficha de película/serie (/es/filmXXXXX.html) que tenga texto (título)
         for a in soup.select('a[href*="/es/film"]'):
             titulo = " ".join(a.get_text(" ", strip=True).split())
             if not titulo or len(titulo) < 2:
@@ -193,7 +192,6 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
             titulo_limpio = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
 
-            # Buscar año en el contenedor padre cercano
             contenedor = a.find_parent(["div", "li", "article"])
             anio_card = ""
             if contenedor:
@@ -207,7 +205,6 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
                 "anio_card": anio_card
             })
 
-            # Analizar los primeros 10 candidatos de la página para elegir los más destacados
             if len(candidatos) >= 10:
                 break
 
@@ -217,7 +214,7 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
 
         detallados = []
         for idx, cand in enumerate(candidatos):
-            caratula_hd, sinopsis, anio_ficha, votos = obtener_detalles_ficha(cand["url"])
+            caratula_es, anio_ficha, votos = obtener_detalles_ficha(cand["url"])
             anio_final = anio_ficha or cand["anio_card"]
             anio_num = int(anio_final) if anio_final.isdigit() else anio_actual
             es_reciente = anio_num >= (anio_actual - 1)
@@ -226,8 +223,7 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
             detallados.append({
                 "titulo": titulo_con_anio,
                 "url": cand["url"],
-                "caratula": caratula_hd,
-                "sinopsis": sinopsis,
+                "caratula": caratula_es,
                 "es_reciente": es_reciente,
                 "votos": votos,
                 "pos": idx
@@ -244,10 +240,11 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
         return []
 
 def enviar_tarjeta_telegram(plataforma, color, item):
-    caption = f"{color} <b>{plataforma}</b>\n🎬 <b>{item['titulo']}</b>\n"
-    if item["sinopsis"]:
-        caption += f"\n📝 <i>{item['sinopsis']}</i>\n"
-    caption += f"\n🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a> · ⭐ <b>Butaca VIP</b>"
+    caption = (
+        f"{color} <b>{plataforma}</b>\n"
+        f"🎬 <b>{item['titulo']}</b>\n"
+        f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a> · ⭐ <b>Butaca VIP</b>"
+    )
 
     if item["caratula"]:
         url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
@@ -321,7 +318,7 @@ if __name__ == "__main__":
     if r_cab.status_code == 200 and r_cab.json().get("ok"):
         apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
 
-    # 3. Enviar cada estreno destacado con su carátula, año, sinopsis y enlace a FilmAffinity
+    # 3. Enviar cada estreno destacado con su carátula de España, año y enlace a FilmAffinity
     for nombre_app, color_app, items in resultados_totales:
         for item in items:
             enviar_tarjeta_telegram(nombre_app, color_app, item)
