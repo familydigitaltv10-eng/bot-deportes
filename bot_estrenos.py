@@ -20,16 +20,18 @@ ARCHIVO_IDS = "mensajes_estrenos.json"
 # Máximo de 3 estrenos destacados por plataforma
 MAX_POR_PLATAFORMA = 3
 
-# Orden exacto + color corporativo + URL oficial de novedades en FilmAffinity España
-PLATAFORMAS_FA = [
-    {"nombre": "NETFLIX",        "color": "🟥", "url": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
-    {"nombre": "DISNEY+",        "color": "🟦", "url": "https://www.filmaffinity.com/es/cat_new_disney.html"},
-    {"nombre": "MAX",            "color": "🟪", "url": "https://www.filmaffinity.com/es/cat_new_hbo.html"},
-    {"nombre": "PRIME VIDEO",    "color": "🟦", "url": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
-    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "url": "https://www.filmaffinity.com/es/cat_new_movistar.html"},
-    {"nombre": "APPLE TV+",      "color": "⬛", "url": "https://www.filmaffinity.com/es/cat_new_apple_tv.html"},
-    {"nombre": "SKYSHOWTIME",    "color": "🟨", "url": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
-    {"nombre": "FILMIN",         "color": "🟫", "url": "https://www.filmaffinity.com/es/cat_new_filmin.html"},
+URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
+
+# Orden exacto + color corporativo + palabras clave para localizar su URL real en FilmAffinity
+PLATAFORMAS_CONFIG = [
+    {"nombre": "NETFLIX",        "color": "🟥", "claves": ["netflix"],                    "fallback": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
+    {"nombre": "DISNEY+",        "color": "🟦", "claves": ["disney"],                     "fallback": "https://www.filmaffinity.com/es/cat_new_disney_plus.html"},
+    {"nombre": "MAX",            "color": "🟪", "claves": ["max", "hbo"],                 "fallback": "https://www.filmaffinity.com/es/cat_new_max.html"},
+    {"nombre": "PRIME VIDEO",    "color": "🟦", "claves": ["amazon", "prime"],            "fallback": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
+    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "claves": ["movistar"],                   "fallback": "https://www.filmaffinity.com/es/cat_new_movistar_plus.html"},
+    {"nombre": "APPLE TV+",      "color": "⬛", "claves": ["apple"],                      "fallback": "https://www.filmaffinity.com/es/cat_new_apple_tv_plus.html"},
+    {"nombre": "SKYSHOWTIME",    "color": "🟨", "claves": ["skyshowtime"],                "fallback": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
+    {"nombre": "FILMIN",         "color": "🟫", "claves": ["filmin"],                     "fallback": "https://www.filmaffinity.com/es/cat_new_filmin.html"},
 ]
 
 HEADERS = {
@@ -77,12 +79,45 @@ def limpiar_estrenos_anteriores():
 
     guardar_ids_anteriores([])
 
+def descubrir_urls_plataformas():
+    """Lee el menú real de FilmAffinity para obtener las URLs exactas de novedades de cada plataforma."""
+    urls_detectadas = {}
+    try:
+        r = requests.get(URL_BASE_FA, headers=HEADERS, timeout=15)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "html.parser")
+            for a in soup.find_all("a", href=True):
+                href = a["href"].strip()
+                texto = a.get_text(" ", strip=True).lower()
+                if "cat_new_" in href or "category.php" in href:
+                    full_url = href if href.startswith("http") else "https://www.filmaffinity.com" + (href if href.startswith("/") else "/es/" + href)
+                    urls_detectadas[texto + " " + full_url.lower()] = full_url
+    except Exception as e:
+        print(f"Aviso descubriendo menú de FilmAffinity: {e}")
+
+    resultado = []
+    for plat in PLATAFORMAS_CONFIG:
+        url_final = plat["fallback"]
+        for clave in plat["claves"]:
+            for clave_menu, url_menu in urls_detectadas.items():
+                if clave in clave_menu and "cat_new_" in url_menu:
+                    url_final = url_menu
+                    break
+            if url_final != plat["fallback"]:
+                break
+        resultado.append({
+            "nombre": plat["nombre"],
+            "color": plat["color"],
+            "url": url_final
+        })
+    return resultado
+
 def obtener_detalles_ficha(url_ficha):
-    """Entra en la ficha de FilmAffinity para obtener año, carátula HD y sinopsis."""
+    """Entra en la ficha de FilmAffinity para obtener año, carátula HD, sinopsis y votos."""
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=12)
         if r.status_code != 200:
-            return None, "", ""
+            return None, "", "", 0
         soup = BeautifulSoup(r.text, "html.parser")
 
         # Año oficial
@@ -98,6 +133,14 @@ def obtener_detalles_ficha(url_ficha):
                 m_anio = re.search(r"\b(19|20)\d{2}\b", h1.get_text(" ", strip=True))
                 if m_anio:
                     anio = m_anio.group(0)
+
+        # Votos (relevancia)
+        votos = 0
+        votos_el = soup.select_one('#movie-count-rat span[itemprop="ratingCount"], #movie-count-rat')
+        if votos_el:
+            digitos = re.sub(r"\D", "", votos_el.get_text())
+            if digitos:
+                votos = int(digitos)
 
         # Carátula grande oficial
         caratula = None
@@ -117,13 +160,13 @@ def obtener_detalles_ficha(url_ficha):
             texto = re.sub(r"\(FILMAFFINITY\)\s*$", "", texto, flags=re.I).strip()
             sinopsis = texto if len(texto) <= 280 else texto[:277].rsplit(" ", 1)[0] + "..."
 
-        return caratula, sinopsis, anio
+        return caratula, sinopsis, anio, votos
     except Exception as e:
         print(f"⚠️ Error leyendo ficha {url_ficha}: {e}")
-        return None, "", ""
+        return None, "", "", 0
 
 def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
-    """Filtra los estrenos recientes más destacados (por relevancia/votos) de cada plataforma."""
+    """Extrae los estrenos recientes más destacados buscando enlaces directos de fichas en la página."""
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -134,74 +177,68 @@ def extraer_destacados_plataforma(url_plataforma, anio_actual, limite=3):
         candidatos = []
         vistos = set()
 
-        tarjetas = soup.select(".movie-card, .top-movie, .fa-card")
-        for idx, card in enumerate(tarjetas):
-            enlace = card.select_one(".mc-title a, .movie-title a, a[href*='/es/film']")
-            if not enlace:
+        # Buscar cualquier enlace a ficha de película/serie (/es/filmXXXXX.html) que tenga texto (título)
+        for a in soup.select('a[href*="/es/film"]'):
+            titulo = " ".join(a.get_text(" ", strip=True).split())
+            if not titulo or len(titulo) < 2:
                 continue
 
-            titulo = " ".join(enlace.get_text(" ", strip=True).split())
-            titulo = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
-
-            href = enlace.get("href", "").strip()
+            href = a.get("href", "").strip()
             if not href.startswith("http"):
                 href = "https://www.filmaffinity.com" + href
 
-            if not titulo or href in vistos:
+            if href in vistos:
                 continue
             vistos.add(href)
 
-            # Extraer año de la tarjeta para descartar películas antiguas de fondo de catálogo
-            texto_card = card.get_text(" ", strip=True)
-            m_card = re.search(r"\b(19|20)\d{2}\b", texto_card)
-            anio_card = int(m_card.group(0)) if m_card else anio_actual
+            titulo_limpio = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
 
-            # Extraer votos/popularidad para detectar los más destacados
-            votos = 0
-            votos_el = card.select_one(".rat-count")
-            if votos_el:
-                digitos = re.sub(r"\D", "", votos_el.get_text())
-                if digitos:
-                    votos = int(digitos)
+            # Buscar año en el contenedor padre cercano
+            contenedor = a.find_parent(["div", "li", "article"])
+            anio_card = ""
+            if contenedor:
+                m_card = re.search(r"\b(19|20)\d{2}\b", contenedor.get_text(" ", strip=True))
+                if m_card:
+                    anio_card = m_card.group(0)
 
-            img_mini = card.select_one("img")
-            caratula_mini = None
-            if img_mini:
-                src = img_mini.get("data-src") or img_mini.get("src") or ""
-                if src.startswith("http"):
-                    caratula_mini = src.replace("-msmall", "-mmed").replace("-mtiny", "-mmed")
-
-            es_estreno_reciente = anio_card >= (anio_actual - 1)
             candidatos.append({
-                "titulo": titulo,
+                "titulo": titulo_limpio,
                 "url": href,
-                "anio_card": str(anio_card),
-                "caratula_mini": caratula_mini,
-                "es_reciente": es_estreno_reciente,
+                "anio_card": anio_card
+            })
+
+            # Analizar los primeros 10 candidatos de la página para elegir los más destacados
+            if len(candidatos) >= 10:
+                break
+
+        if not candidatos:
+            print(f"⚠️ 0 enlaces de fichas encontrados en {url_plataforma}")
+            return []
+
+        detallados = []
+        for idx, cand in enumerate(candidatos):
+            caratula_hd, sinopsis, anio_ficha, votos = obtener_detalles_ficha(cand["url"])
+            anio_final = anio_ficha or cand["anio_card"]
+            anio_num = int(anio_final) if anio_final.isdigit() else anio_actual
+            es_reciente = anio_num >= (anio_actual - 1)
+
+            titulo_con_anio = f"{cand['titulo']} ({anio_final})" if anio_final else cand["titulo"]
+            detallados.append({
+                "titulo": titulo_con_anio,
+                "url": cand["url"],
+                "caratula": caratula_hd,
+                "sinopsis": sinopsis,
+                "es_reciente": es_reciente,
                 "votos": votos,
                 "pos": idx
             })
+            time.sleep(0.4)
 
-        # Priorizar estrenos recientes (año actual o anterior) y dentro de ellos los más destacados
-        recientes = [c for c in candidatos if c["es_reciente"]]
-        pool = recientes if recientes else candidatos
+        recientes = [d for d in detallados if d["es_reciente"]]
+        pool = recientes if recientes else detallados
         pool.sort(key=lambda x: (-x["votos"], x["pos"]))
 
-        estrenos = []
-        for cand in pool[:limite]:
-            caratula_hd, sinopsis, anio_ficha = obtener_detalles_ficha(cand["url"])
-            anio_final = anio_ficha or cand["anio_card"]
-            titulo_con_anio = f"{cand['titulo']} ({anio_final})" if anio_final else cand["titulo"]
-
-            estrenos.append({
-                "titulo": titulo_con_anio,
-                "url": cand["url"],
-                "caratula": caratula_hd or cand["caratula_mini"],
-                "sinopsis": sinopsis
-            })
-            time.sleep(0.5)
-
-        return estrenos
+        return pool[:limite]
     except Exception as e:
         print(f"⚠️ Error extrayendo {url_plataforma}: {e}")
         return []
@@ -252,10 +289,12 @@ if __name__ == "__main__":
                 print(f"Los estrenos de esta semana ({semana_control}) ya fueron publicados.")
                 sys.exit(0)
 
-    print("Consultando estrenos destacados en FilmAffinity España...")
+    print("Descubriendo URLs activas en FilmAffinity España...")
+    plataformas = descubrir_urls_plataformas()
+
     resultados_totales = []
-    for plat in PLATAFORMAS_FA:
-        print(f"Buscando destacados en {plat['nombre']}...")
+    for plat in plataformas:
+        print(f"Buscando destacados en {plat['nombre']} ({plat['url']})...")
         items = extraer_destacados_plataforma(plat["url"], ahora_espana.year, limite=MAX_POR_PLATAFORMA)
         if items:
             resultados_totales.append((plat["nombre"], plat["color"], items))
