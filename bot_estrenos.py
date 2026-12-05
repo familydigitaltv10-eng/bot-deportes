@@ -14,61 +14,28 @@ CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 # Tema Estrenos Fin de Semana (https://t.me/c/3017550533/2693)
 ID_TEMA = 2693
 
-URLS_BUSQUEDA = [
-    "https://www.espinof.com/tag/estrenos-de-la-semana",
-    "https://www.espinof.com/tag/estrenos-en-streaming",
-    "https://www.espinof.com/search?q=estrenos+netflix+prime+disney",
-    "https://www.espinof.com/categoria/streaming"
-]
-URL_ESPINOF_RSS = "https://www.espinof.com/feedburner.xml"
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 
-# Máximo de estrenos destacados por plataforma para mantener el canal limpio y visual
-MAX_DESTACADOS_POR_APP = 2
+# Número de estrenos más destacados por plataforma (con su carátula oficial)
+MAX_POR_PLATAFORMA = 2
 
-COLOR_PLATAFORMA = {
-    "netflix": "🟥",
-    "disney": "🟦",
-    "max": "🟪",
-    "prime": "🟦",
-    "movistar": "🟩",
-    "apple": "⬛",
-    "skyshowtime": "🟨",
-    "filmin": "🟫",
-    "atresplayer": "🟧",
-    "rtve": "⬜"
-}
-
-ORDEN_PLATAFORMAS = [
-    "netflix",
-    "disney",
-    "max",
-    "prime",
-    "movistar",
-    "apple",
-    "skyshowtime",
-    "filmin",
-    "atresplayer",
-    "rtve"
+# Orden exacto + color corporativo + URL oficial de novedades en FilmAffinity España
+PLATAFORMAS_FA = [
+    {"nombre": "NETFLIX",        "color": "🟥", "url": "https://www.filmaffinity.com/es/cat_new_netflix.html"},
+    {"nombre": "DISNEY+",        "color": "🟦", "url": "https://www.filmaffinity.com/es/cat_new_disney.html"},
+    {"nombre": "MAX",            "color": "🟪", "url": "https://www.filmaffinity.com/es/cat_new_hbo.html"},
+    {"nombre": "PRIME VIDEO",    "color": "🟦", "url": "https://www.filmaffinity.com/es/cat_new_amazon.html"},
+    {"nombre": "MOVISTAR PLUS+", "color": "🟩", "url": "https://www.filmaffinity.com/es/cat_new_movistar.html"},
+    {"nombre": "APPLE TV+",      "color": "⬛", "url": "https://www.filmaffinity.com/es/cat_new_apple_tv.html"},
+    {"nombre": "SKYSHOWTIME",    "color": "🟨", "url": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"},
+    {"nombre": "FILMIN",         "color": "🟫", "url": "https://www.filmaffinity.com/es/cat_new_filmin.html"},
 ]
 
-def normalizar_nombre(nombre):
-    return nombre.lower().replace("hbo", "max").replace("amazon", "prime")
-
-def obtener_color_plataforma(nombre):
-    limpio = normalizar_nombre(nombre)
-    for clave, color in COLOR_PLATAFORMA.items():
-        if clave in limpio:
-            return color
-    return "▫️"
-
-def obtener_prioridad_plataforma(nombre):
-    limpio = normalizar_nombre(nombre)
-    for idx, clave in enumerate(ORDEN_PLATAFORMAS):
-        if clave in limpio:
-            return idx
-    return len(ORDEN_PLATAFORMAS)
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "es-ES,es;q=0.9"
+}
 
 def cargar_ids_anteriores():
     if os.path.exists(ARCHIVO_IDS):
@@ -110,209 +77,126 @@ def limpiar_estrenos_anteriores():
 
     guardar_ids_anteriores([])
 
-def es_titulo_recopilatorio_streaming(titulo):
-    t = normalizar_nombre(titulo)
-    if any(excluir in t for excluir in ["estrenos de cine", "podcast", "taquilla"]):
-        return False
-    if "estrenos" not in t:
-        return False
-    plataformas_en_titulo = sum(1 for p in ["netflix", "disney", "prime", "max", "movistar", "apple", "skyshowtime", "filmin"] if p in t)
-    return plataformas_en_titulo >= 2 or "streaming" in t or "fin de semana" in t
-
-def obtener_articulo_mas_reciente():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "es-ES,es;q=0.9"
-    }
-
+def obtener_detalles_ficha(url_ficha):
+    """Entra en la ficha de FilmAffinity para obtener año, carátula HD y sinopsis."""
     try:
-        r_rss = requests.get(URL_ESPINOF_RSS, headers=headers, timeout=15)
-        if r_rss.status_code == 200:
-            soup_rss = BeautifulSoup(r_rss.text, "html.parser")
-            for item in soup_rss.find_all("item"):
-                titulo = item.title.get_text(" ", strip=True) if item.title else ""
-                link = item.link.next_sibling.strip() if item.link and item.link.next_sibling else ""
-                if not link and item.guid:
-                    link = item.guid.get_text(strip=True)
-                if es_titulo_recopilatorio_streaming(titulo) and link.startswith("http"):
-                    return link, titulo
+        r = requests.get(url_ficha, headers=HEADERS, timeout=12)
+        if r.status_code != 200:
+            return None, "", ""
+        soup = BeautifulSoup(r.text, "html.parser")
+
+        # Año oficial
+        anio = ""
+        dd_anio = soup.select_one('dd[itemprop="datePublished"]')
+        if dd_anio:
+            m_anio = re.search(r"\b(19|20)\d{2}\b", dd_anio.get_text(strip=True))
+            if m_anio:
+                anio = m_anio.group(0)
+        if not anio:
+            h1 = soup.select_one("#main-title")
+            if h1:
+                m_anio = re.search(r"\b(19|20)\d{2}\b", h1.get_text(" ", strip=True))
+                if m_anio:
+                    anio = m_anio.group(0)
+
+        # Carátula grande oficial
+        caratula = None
+        og_img = soup.find("meta", property="og:image")
+        if og_img and og_img.get("content", "").startswith("http"):
+            caratula = og_img["content"].strip()
+        else:
+            img_tag = soup.select_one("#movie-main-image-container img")
+            if img_tag:
+                caratula = img_tag.get("src") or img_tag.get("data-src")
+
+        # Sinopsis oficial
+        sinopsis = ""
+        dd_sinopsis = soup.select_one('dd[itemprop="description"]')
+        if dd_sinopsis:
+            texto = " ".join(dd_sinopsis.get_text(" ", strip=True).split())
+            texto = re.sub(r"\(FILMAFFINITY\)\s*$", "", texto, flags=re.I).strip()
+            sinopsis = texto if len(texto) <= 280 else texto[:277].rsplit(" ", 1)[0] + "..."
+
+        return caratula, sinopsis, anio
     except Exception as e:
-        print(f"Aviso leyendo RSS: {e}")
+        print(f"⚠️ Error leyendo ficha {url_ficha}: {e}")
+        return None, "", ""
 
-    for url_pag in URLS_BUSQUEDA:
-        try:
-            r = requests.get(url_pag, headers=headers, timeout=15)
-            if r.status_code != 200:
-                continue
-            soup = BeautifulSoup(r.text, "html.parser")
-            for a in soup.select("article a, h2 a, h3 a"):
-                href = a.get("href", "").strip()
-                titulo = " ".join(a.get_text(" ", strip=True).split())
-                if not href.startswith("https://www.espinof.com/"):
-                    continue
-                if any(x in href for x in ["/categoria/", "/tag/", "/autor/", "/search", "#"]):
-                    continue
-                if es_titulo_recopilatorio_streaming(titulo):
-                    return href, titulo
-        except Exception as e:
-            print(f"Aviso en {url_pag}: {e}")
-
-    return None, None
-
-def limpiar_titulo_busqueda(titulo):
-    # Quita comillas, temporada y paréntesis de fecha para buscar la carátula limpia
-    t = re.sub(r"\(.*?\)", "", titulo)
-    t = re.sub(r"temporada\s+\d+|t\d+", "", t, flags=re.I)
-    t = t.replace("'", "").replace('"', "").replace("«", "").replace("»", "")
-    return t.strip()
-
-def buscar_caratula_respaldo(titulo):
-    limpio = limpiar_titulo_busqueda(titulo)
-    if len(limpio) < 2:
-        return None
-
-    # 1. Buscar póster en iTunes Search API (películas y series en alta resolución)
+def extraer_destacados_plataforma(url_plataforma, limite=2):
+    """Extrae los títulos más destacados de la página de novedades de esa plataforma en FilmAffinity."""
     try:
-        r = requests.get(
-            "https://itunes.apple.com/search",
-            params={"term": limpio, "country": "es", "limit": 1},
-            timeout=6
-        )
-        if r.status_code == 200:
-            resultados = r.json().get("results", [])
-            if resultados and resultados[0].get("artworkUrl100"):
-                return resultados[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
-    except Exception:
-        pass
+        r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
+        if r.status_code != 200:
+            print(f"⚠️ No se pudo abrir {url_plataforma} (HTTP {r.status_code})")
+            return []
+        soup = BeautifulSoup(r.text, "html.parser")
 
-    # 2. Buscar póster en TVMaze (series)
-    try:
-        r = requests.get(
-            "https://api.tvmaze.com/singlesearch/shows",
-            params={"q": limpio},
-            timeout=6
-        )
-        if r.status_code == 200:
-            img = r.json().get("image") or {}
-            return img.get("original") or img.get("medium")
-    except Exception:
-        pass
+        estrenos = []
+        vistos = set()
 
-    return None
-
-def extraer_url_imagen_nodo(nodo):
-    img = nodo.find("img") if nodo else None
-    if not img:
-        return None
-    for attr in ["data-src", "data-lazy-src", "src"]:
-        val = img.get(attr, "").strip()
-        if val.startswith("http") and not val.endswith(".svg") and "avatar" not in val.lower():
-            return val
-    return None
-
-def extraer_destacados_articulo(url_articulo):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "es-ES,es;q=0.9"
-    }
-    r = requests.get(url_articulo, headers=headers, timeout=15)
-    r.raise_for_status()
-    soup = BeautifulSoup(r.text, "html.parser")
-
-    cuerpo = soup.select_one(".article-content, .post-content, .blob, article")
-    if not cuerpo:
-        return {}
-
-    destacados_por_app = {}
-    app_actual = None
-    item_actual = None
-
-    for el in cuerpo.find_all(["h2", "h3", "h4", "p", "figure", "picture", "div", "li"]):
-        # Ignorar listas de relleno ("Todos los estrenos...") si ya tenemos destacados en esa app
-        if el.name == "li":
-            if app_actual and len(destacados_por_app.get(app_actual, [])) == 0:
-                texto_li = " ".join(el.get_text(" ", strip=True).split())
-                if 3 < len(texto_li) < 160:
-                    tit = texto_li.split(":")[0].strip() if ":" in texto_li and len(texto_li.split(":")[0]) <= 70 else texto_li
-                    destacados_por_app[app_actual].append({"titulo": tit, "sinopsis": "", "imagen": None})
-            continue
-
-        # Capturar imagen si estamos dentro de la ficha de un estreno destacado
-        if el.name in ["figure", "picture", "div"] and item_actual and not item_actual["imagen"]:
-            img_url = extraer_url_imagen_nodo(el)
-            if img_url:
-                item_actual["imagen"] = img_url
-            continue
-
-        texto = " ".join(el.get_text(" ", strip=True).split())
-        if not texto or len(texto) < 3:
-            continue
-
-        texto_low = normalizar_nombre(texto)
-
-        # 1. Detectar encabezado de PLATAFORMA
-        es_cabecera_app = el.name in ["h2", "h3"] and len(texto) <= 45 and any(p in texto_low for p in ORDEN_PLATAFORMAS)
-        if es_cabecera_app:
-            nombre_limpio = re.sub(r"^(todos\s+los\s+)?estrenos\s+(en|de)\s+", "", texto, flags=re.I).strip().upper()
-            app_actual = nombre_limpio
-            item_actual = None
-            if app_actual not in destacados_por_app:
-                destacados_por_app[app_actual] = []
-            continue
-
-        if not app_actual:
-            continue
-
-        # Si el artículo pasa a una sección general que no es plataforma, cerramos
-        if el.name == "h2" and not any(p in texto_low for p in ORDEN_PLATAFORMAS):
-            app_actual = None
-            item_actual = None
-            continue
-
-        # 2. Detectar TÍTULO DESTACADO (subtítulo h3/h4 dentro de la plataforma)
-        if el.name in ["h3", "h4"] and 2 < len(texto) <= 95:
-            if "todos los estrenos" in texto_low or "más estrenos" in texto_low:
-                item_actual = None
+        tarjetas = soup.select(".movie-card, .top-movie, .fa-card")
+        for card in tarjetas:
+            enlace = card.select_one(".mc-title a, .movie-title a, a[href*='/es/film']")
+            if not enlace:
                 continue
-            if len(destacados_por_app[app_actual]) < MAX_DESTACADOS_POR_APP:
-                item_actual = {"titulo": texto, "sinopsis": "", "imagen": None}
-                destacados_por_app[app_actual].append(item_actual)
-            else:
-                item_actual = None
-            continue
 
-        # 3. Capturar imagen incrustada dentro de un <p>
-        if el.name == "p" and item_actual and not item_actual["imagen"]:
-            img_url = extraer_url_imagen_nodo(el)
-            if img_url:
-                item_actual["imagen"] = img_url
+            titulo = " ".join(enlace.get_text(" ", strip=True).split())
+            # Limpiar si el enlace ya traía el año pegado para formatearlo uniforme
+            titulo = re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip()
 
-        # 4. Capturar el primer párrafo de sinopsis del estreno destacado
-        if el.name == "p" and item_actual and not item_actual["sinopsis"] and len(texto) > 35:
-            if not texto_low.startswith(("crítica", "ver en", "en espinof")):
-                resumen = texto if len(texto) <= 260 else texto[:257].rsplit(" ", 1)[0] + "..."
-                item_actual["sinopsis"] = resumen
+            href = enlace.get("href", "").strip()
+            if not href.startswith("http"):
+                href = "https://www.filmaffinity.com" + href
 
-    return {k: v[:MAX_DESTACADOS_POR_APP] for k, v in destacados_por_app.items() if v}
+            if not titulo or href in vistos:
+                continue
+            vistos.add(href)
 
-def _enviar_tarjeta_estreno(app, item, url_articulo):
-    color = obtener_color_plataforma(app)
-    titulo = item["titulo"]
-    sinopsis = item.get("sinopsis", "")
-    imagen = item.get("imagen") or buscar_caratula_respaldo(titulo)
+            # Año de respaldo desde la tarjeta por si falla la ficha
+            anio_card = ""
+            m_card = re.search(r"\b(19|20)\d{2}\b", card.get_text(" ", strip=True))
+            if m_card:
+                anio_card = m_card.group(0)
 
-    caption = f"{color} <b>{app}</b>\n🎬 <b>{titulo}</b>\n"
-    if sinopsis:
-        caption += f"\n📝 <i>{sinopsis}</i>\n"
-    caption += f"\n🔗 <a href='{url_articulo}'>Ficha completa</a> · ⭐ <b>Butaca VIP</b>"
+            img_mini = card.select_one("img")
+            caratula_mini = None
+            if img_mini:
+                src = img_mini.get("data-src") or img_mini.get("src") or ""
+                if src.startswith("http"):
+                    caratula_mini = src.replace("-msmall", "-mmed").replace("-mtiny", "-mmed")
 
-    # Si tenemos carátula, enviamos foto con pie de foto (sendPhoto)
-    if imagen:
+            caratula_hd, sinopsis, anio_ficha = obtener_detalles_ficha(href)
+            anio_final = anio_ficha or anio_card
+            titulo_con_anio = f"{titulo} ({anio_final})" if anio_final else titulo
+
+            estrenos.append({
+                "titulo": titulo_con_anio,
+                "url": href,
+                "caratula": caratula_hd or caratula_mini,
+                "sinopsis": sinopsis
+            })
+
+            if len(estrenos) >= limite:
+                break
+            time.sleep(0.5)
+
+        return estrenos
+    except Exception as e:
+        print(f"⚠️ Error extrayendo {url_plataforma}: {e}")
+        return []
+
+def enviar_tarjeta_telegram(plataforma, color, item):
+    caption = f"{color} <b>{plataforma}</b>\n🎬 <b>{item['titulo']}</b>\n"
+    if item["sinopsis"]:
+        caption += f"\n📝 <i>{item['sinopsis']}</i>\n"
+    caption += f"\n🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a> · ⭐ <b>Butaca VIP</b>"
+
+    if item["caratula"]:
         url_photo = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
         payload = {
             "chat_id": CHAT_ID,
             "message_thread_id": int(ID_TEMA),
-            "photo": imagen,
+            "photo": item["caratula"],
             "caption": caption[:1020],
             "parse_mode": "HTML"
         }
@@ -321,68 +205,70 @@ def _enviar_tarjeta_estreno(app, item, url_articulo):
             apuntar_id_mensaje(r.json()["result"]["message_id"])
             return
         else:
-            print(f"⚠️ Fallo enviando carátula de '{titulo}' ({r.text}), enviando texto...")
+            print(f"⚠️ No se pudo enviar carátula de {item['titulo']} ({r.text}), enviando enlace...")
 
-    # Respaldo en texto si no hubiera imagen válida
     url_msg = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload_txt = {
         "chat_id": CHAT_ID,
         "message_thread_id": int(ID_TEMA),
         "text": caption,
         "parse_mode": "HTML",
-        "disable_web_page_preview": True
+        "disable_web_page_preview": False
     }
     r = requests.post(url_msg, json=payload_txt, timeout=10)
     r.raise_for_status()
     if r.json().get("ok"):
         apuntar_id_mensaje(r.json()["result"]["message_id"])
 
-def publicar_destacados_telegram(destacados_por_app, url_articulo, ahora):
-    fecha_str = ahora.strftime("%d/%m/%Y")
+if __name__ == "__main__":
+    ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
+    semana_control = ahora_espana.strftime("%Y-W%W")
+    fecha_mostrar = ahora_espana.strftime("%d/%m/%Y")
+
+    if os.path.exists(ARCHIVO_CONTROL):
+        with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
+            if f.read().strip() == semana_control:
+                print(f"Los estrenos de esta semana ({semana_control}) ya fueron publicados.")
+                sys.exit(0)
+
+    print("Consultando estrenos destacados en FilmAffinity España...")
+    resultados_totales = []
+    for plat in PLATAFORMAS_FA:
+        print(f"Buscando en {plat['nombre']}...")
+        items = extraer_destacados_plataforma(plat["url"], limite=MAX_POR_PLATAFORMA)
+        if items:
+            resultados_totales.append((plat["nombre"], plat["color"], items))
+
+    if not resultados_totales:
+        print("No se pudieron obtener estrenos de FilmAffinity.")
+        sys.exit(0)
+
+    # 1. Borrar todos los mensajes/carátulas de la semana anterior
+    limpiar_estrenos_anteriores()
+
+    # 2. Enviar cabecera semanal
     cabecera = (
-        f"🍿 <b>ESTRENOS DESTACADOS DEL FIN DE SEMANA</b> 🎬\n"
+        f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📆 Semana del {fecha_str} · Selección <b>Butaca VIP</b>"
+        f"📆 {fecha_mostrar} · Selección <b>Butaca VIP</b>"
     )
-    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={
+    r_cab = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={
         "chat_id": CHAT_ID,
         "message_thread_id": int(ID_TEMA),
         "text": cabecera,
         "parse_mode": "HTML"
     }, timeout=10)
-    if r.status_code == 200 and r.json().get("ok"):
-        apuntar_id_mensaje(r.json()["result"]["message_id"])
+    if r_cab.status_code == 200 and r_cab.json().get("ok"):
+        apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
 
-    apps_ordenadas = sorted(destacados_por_app.keys(), key=obtener_prioridad_plataforma)
+    # 3. Enviar cada estreno destacado con su carátula, sinopsis y enlace a FilmAffinity
+    for nombre_app, color_app, items in resultados_totales:
+        for item in items:
+            enviar_tarjeta_telegram(nombre_app, color_app, item)
+            time.sleep(1.2)
 
-    for app in apps_ordenadas:
-        for item in destacados_por_app[app]:
-            _enviar_tarjeta_estreno(app, item, url_articulo)
-            time.sleep(1.2)  # Pausa breve para mantener el orden exacto y evitar límites de Telegram
+    with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
+        f.write(semana_control)
 
-if __name__ == "__main__":
-    ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
-    url_art, titulo_art = obtener_articulo_mas_reciente()
-
-    if not url_art:
-        print("No se encontró el artículo semanal de estrenos.")
-        sys.exit(0)
-
-    if os.path.exists(ARCHIVO_CONTROL):
-        with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
-            if f.read().strip() == url_art:
-                print("Este listado semanal de estrenos ya fue publicado.")
-                sys.exit(0)
-
-    print(f"Extrayendo estrenos destacados desde: {titulo_art} ({url_art})")
-    destacados = extraer_destacados_articulo(url_art)
-
-    if destacados:
-        limpiar_estrenos_anteriores()
-        publicar_destacados_telegram(destacados, url_art, ahora_espana)
-        with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
-            f.write(url_art)
-        print("¡Estrenos destacados con carátula publicados con éxito en el tema 2693!")
-    else:
-        print("No se pudieron extraer estrenos destacados del artículo.")
+    print("¡Estrenos de FilmAffinity publicados con éxito en el tema 2693!")
     
