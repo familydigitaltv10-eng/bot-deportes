@@ -4,7 +4,6 @@ import requests
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
-THREAD_ID = 15
 
 accion = sys.argv[1].lower() if len(sys.argv) > 1 else "cerrar"
 
@@ -61,11 +60,10 @@ res_permisos = requests.post(url_permisos, json={
 }).json()
 print(f"Permisos ({accion}):", res_permisos)
 
-# 2. Publicar mensaje con diseño en el tema 15
+# 2. Publicar mensaje con diseño en el tema General
 url_mensaje = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
 payload = {
     "chat_id": CHAT_ID,
-    "message_thread_id": THREAD_ID,
     "text": mensaje,
     "parse_mode": "HTML"
 }
