@@ -142,10 +142,12 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
 
         info_el = soup.select_one("dl.movie-info")
         info_txt = info_el.get_text(" ", strip=True).lower() if info_el else ""
-        es_serie = bool(re.search(r"\((serie de tv|miniserie|tv series)\)", h1_full, re.I) or re.search(r"\b(serie de tv|miniserie)\b", info_txt))
+        generos_str, generos_lista = analizar_generos(soup)
+
+        es_miniserie = bool(re.search(r"\(miniserie\)", h1_full, re.I) or "miniserie" in info_txt or "miniserie" in generos_lista)
+        es_serie = es_miniserie or bool(re.search(r"\((serie de tv|tv series)\)", h1_full, re.I) or re.search(r"\b(serie de tv)\b", info_txt))
         titulo_real = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", titulo_raw, flags=re.I).strip()
 
-        generos_str, generos_lista = analizar_generos(soup)
         if any(b in g for g in generos_lista for b in BLOQUEADOS_GENERO) or any(b in info_txt for b in BLOQUEADOS_GENERO):
             return None
 
@@ -163,7 +165,9 @@ def obtener_detalles_ficha(url_ficha, ahora_espana, pista_nueva_temp=False):
         if not es_serie and anio_max < (ahora_espana.year - 1):
             return None
 
-        if es_serie:
+        if es_miniserie:
+            tipo_texto = "Miniserie"
+        elif es_serie:
             es_nueva_temp = pista_nueva_temp or (anio_min < (ahora_espana.year - 1)) or len(anios_encontrados) > 1
             tipo_texto = "Serie (Nueva temporada)" if es_nueva_temp else "Serie"
         else:
@@ -296,3 +300,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
+    
