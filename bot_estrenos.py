@@ -9,7 +9,7 @@ ID_TEMA = 2693
 
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
-TOPE_MAX_SEMANA = 5
+TOPE_MAX_SEMANA = 7
 NOTA_MINIMA = 5.0
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
@@ -247,7 +247,7 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana):
                 print(f"  [DESCARTADO] {det['titulo_real']} -> Nota baja ({det['nota']} con {det['votos']} votos)")
                 continue
 
-            score = (3000 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 4000) + int((val_nota or 6.5) * 60) - (idx * 25)
+            score = (4500 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 2500) + int((val_nota or 6.5) * 60) - (idx * 120)
             nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
             print(f"  [OK] {tit_anio} | {det['tipo']} | Nota: {det['nota'] or 'Sin votos'} | Score: {score}")
@@ -330,4 +330,4 @@ if __name__ == "__main__":
 
     with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
     print("¡Estrenos publicados con éxito!")
-        
+            
