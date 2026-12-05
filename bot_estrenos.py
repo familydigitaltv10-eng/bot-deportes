@@ -17,31 +17,48 @@ URL_ESPINOF = "https://www.espinof.com/tag/estrenos-de-la-semana"
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 
-ICONOS_PLATAFORMA = {
-    "netflix": "🔴",
-    "prime video": "🔵",
-    "amazon": "🔵",
-    "disney+": "🏰",
-    "disney plus": "🏰",
-    "max": "🟣",
-    "hbo": "🟣",
-    "movistar plus+": "🟢",
-    "movistar": "🟢",
-    "apple tv+": "🍎",
-    "apple tv": "🍎",
-    "skyshowtime": "🟡",
-    "filmin": "🎞️",
-    "atresplayer": "🟠",
-    "rtve": "⚪",
-    "cines": "🍿"
+COLOR_PLATAFORMA = {
+    "netflix": "🟥",
+    "disney": "🟦",
+    "max": "🟪",
+    "prime": "🟦",
+    "movistar": "🟩",
+    "apple": "⬛",
+    "skyshowtime": "🟨",
+    "filmin": "🟫",
+    "atresplayer": "🟧",
+    "rtve": "⬜"
 }
 
-def obtener_icono_plataforma(nombre):
-    limpio = nombre.lower()
-    for clave, icono in ICONOS_PLATAFORMA.items():
+ORDEN_PLATAFORMAS = [
+    "netflix",
+    "disney",
+    "max",
+    "prime",
+    "movistar",
+    "apple",
+    "skyshowtime",
+    "filmin",
+    "atresplayer",
+    "rtve"
+]
+
+def normalizar_nombre(nombre):
+    return nombre.lower().replace("hbo", "max").replace("amazon", "prime")
+
+def obtener_color_plataforma(nombre):
+    limpio = normalizar_nombre(nombre)
+    for clave, color in COLOR_PLATAFORMA.items():
         if clave in limpio:
-            return icono
-    return "🎬"
+            return color
+    return "▫️"
+
+def obtener_prioridad_plataforma(nombre):
+    limpio = normalizar_nombre(nombre)
+    for idx, clave in enumerate(ORDEN_PLATAFORMAS):
+        if clave in limpio:
+            return idx
+    return len(ORDEN_PLATAFORMAS)
 
 def cargar_ids_anteriores():
     if os.path.exists(ARCHIVO_IDS):
@@ -92,7 +109,6 @@ def obtener_articulo_mas_reciente():
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
 
-    # Buscar el primer enlace de artículo reciente de estrenos en streaming
     for a in soup.select("article h2 a, .abstract-title a, a"):
         href = a.get("href", "")
         titulo = a.get_text(" ", strip=True)
@@ -113,12 +129,6 @@ def extraer_estrenos_articulo(url_articulo):
     if not cuerpo:
         return {}
 
-    plataformas_validas = [
-        "netflix", "prime video", "amazon", "disney+", "disney plus",
-        "max", "hbo", "movistar plus+", "movistar", "apple tv+", "apple tv",
-        "skyshowtime", "filmin", "atresplayer"
-    ]
-
     estrenos_por_app = {}
     app_actual = None
 
@@ -127,10 +137,9 @@ def extraer_estrenos_articulo(url_articulo):
         if not texto or len(texto) < 3:
             continue
 
-        # Detectar encabezado de plataforma
         if el.name in ["h2", "h3", "h4"] and len(texto) <= 45:
-            texto_low = texto.lower()
-            if any(p in texto_low for p in plataformas_validas):
+            texto_low = normalizar_nombre(texto)
+            if any(p in texto_low for p in ORDEN_PLATAFORMAS):
                 app_actual = texto.upper()
                 if app_actual not in estrenos_por_app:
                     estrenos_por_app[app_actual] = []
@@ -138,14 +147,11 @@ def extraer_estrenos_articulo(url_articulo):
             elif "estreno" not in texto_low and "todos los" not in texto_low:
                 app_actual = None
 
-        # Extraer elementos de lista bajo cada plataforma
         if app_actual and el.name == "li" and len(texto) < 180:
-            # Limpiar descripciones largas dejando Título (fecha/tipo)
             titulo_limpio = texto.split(":")[0].strip() if ":" in texto and len(texto.split(":")[0]) > 4 else texto
             if titulo_limpio not in estrenos_por_app[app_actual]:
                 estrenos_por_app[app_actual].append(titulo_limpio)
 
-    # Filtrar plataformas sin títulos detectados
     return {k: v for k, v in estrenos_por_app.items() if v}
 
 def _post_telegram(texto):
@@ -179,11 +185,14 @@ def enviar_estrenos_telegram(estrenos_por_app, url_articulo, ahora):
         f"⭐ <b>Butaca VIP</b>"
     )
 
+    apps_ordenadas = sorted(estrenos_por_app.keys(), key=obtener_prioridad_plataforma)
+
     secciones = []
-    for app, titulos in estrenos_por_app.items():
-        icono = obtener_icono_plataforma(app)
+    for app in apps_ordenadas:
+        titulos = estrenos_por_app[app]
+        color = obtener_color_plataforma(app)
         lista_txt = "\n".join([f"  • {t}" for t in titulos[:15]])
-        secciones.append(f"{icono} <b>{app}</b>\n{lista_txt}")
+        secciones.append(f"{color} <b>{app}</b>\n{lista_txt}")
 
     bloques = []
     actual = ""
@@ -209,7 +218,6 @@ if __name__ == "__main__":
         print("No se encontró el artículo semanal de estrenos.")
         sys.exit(0)
 
-    # Evitar republicar el mismo artículo dos veces
     if os.path.exists(ARCHIVO_CONTROL):
         with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
             if f.read().strip() == url_art:
@@ -227,4 +235,4 @@ if __name__ == "__main__":
         print("¡Estrenos publicados con éxito en el tema 2693!")
     else:
         print("No se pudieron extraer plataformas del artículo.")
-      
+        
