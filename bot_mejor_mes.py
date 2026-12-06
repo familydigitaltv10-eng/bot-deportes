@@ -57,6 +57,12 @@ MESES_ES = [
     "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"
 ]
 
+ORDINALES_TEMP = {
+    "primera": "1", "segunda": "2", "tercera": "3", "cuarta": "4",
+    "quinta": "5", "sexta": "6", "séptima": "7", "octava": "8",
+    "novena": "9", "décima": "10"
+}
+
 
 def cargar_historial():
     if not os.path.exists(HISTORIAL_FILE):
@@ -98,38 +104,72 @@ def guardar_mensajes_enviados(msg_ids):
                 f.write(f"{mid}\n")
 
 
+def extraer_temporada(texto):
+    if not texto:
+        return ""
+    # Busca patrones como "Temporada 5", "Temp. 3", "T4", "Season 2"
+    m = re.search(r"(?:temporada|temp\.?|season)\s*(\d+)", texto, re.IGNORECASE)
+    if m:
+        return f"Temporada {m.group(1)}"
+    m_t = re.search(r"\bT(\d{1,2})\b", texto)
+    if m_t:
+        return f"Temporada {m_t.group(1)}"
+    # Busca ordinales como "Quinta temporada"
+    m_ord = re.search(r"\b(primera|segunda|tercera|cuarta|quinta|sexta|séptima|octava|novena|décima)\s+temporada\b", texto, re.IGNORECASE)
+    if m_ord:
+        num = ORDINALES_TEMP.get(m_ord.group(1).lower(), "")
+        if num:
+            return f"Temporada {num}"
+    if re.search(r"\bminiserie\b", texto, re.IGNORECASE):
+        return "Miniserie"
+    return ""
+
+
 def limpiar_titulo(soup):
     h1_tag = soup.find("h1", id="main-title")
     es_serie = False
+    temporada = ""
 
     if h1_tag:
         for span in list(h1_tag.find_all("span")):
-            txt_span = span.get_text(strip=True).lower()
-            if txt_span in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or ("serie" in txt_span and len(txt_span) < 18):
+            txt_span = span.get_text(strip=True)
+            txt_lower = txt_span.lower()
+            if txt_lower in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or ("serie" in txt_lower and len(txt_lower) < 18):
                 es_serie = True
+                if "miniserie" in txt_lower:
+                    temporada = "Miniserie"
                 span.decompose()
         titulo = h1_tag.get_text(" ", strip=True)
         titulo = re.sub(r"\s+", " ", titulo).strip()
         if titulo:
-            return titulo, es_serie
+            temp_en_titulo = extraer_temporada(titulo)
+            if temp_en_titulo:
+                temporada = temp_en_titulo
+            return titulo, es_serie, temporada
 
     meta_title = soup.find("meta", property="og:title")
     if meta_title and meta_title.get("content"):
         titulo = meta_title["content"].split("(")[0].strip()
         if titulo:
-            return titulo, es_serie
+            return titulo, es_serie, temporada
 
-    return "Título no disponible", es_serie
+    return "Título no disponible", es_serie, temporada
 
 
-def obtener_detalles_ficha(url_ficha, anio_minimo_peli):
+def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
         if r.status_code != 200:
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        titulo, es_serie = limpiar_titulo(soup)
+        titulo, es_serie, temporada = limpiar_titulo(soup)
+
+        # Si en el listado de novedades de la plataforma ponía la temporada, la aprovechamos
+        if not temporada and contexto_catalogo:
+            temporada = extraer_temporada(contexto_catalogo)
+            if temporada:
+                es_serie = True
 
         # Géneros y detección de serie
         generos = []
@@ -141,10 +181,18 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli):
                 return None
             if txt.lower() in GENEROS_IGNORAR_ETIQUETA:
                 es_serie = True
+                if "miniserie" in txt.lower() and not temporada:
+                    temporada = "Miniserie"
                 continue
             generos.append(txt)
 
-        # Año: para películas exige estreno reciente; para series permite temporadas nuevas de series ya empezadas
+        # Si sigue sin temporada y es serie, revisamos la sinopsis por si indica "Tercera temporada de..."
+        if es_serie and not temporada:
+            sinopsis_tag = soup.find("dd", itemprop="description")
+            if sinopsis_tag:
+                temporada = extraer_temporada(sinopsis_tag.get_text(" ", strip=True))
+
+        # Año: películas deben ser recientes; series pueden ser temporadas nuevas de años anteriores
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio_str = anio_tag.get_text(strip=True) if anio_tag else ""
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
@@ -185,6 +233,7 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli):
         return {
             "titulo": titulo,
             "es_serie": es_serie,
+            "temporada": temporada,
             "anio": str(anio_num) if anio_num else "",
             "nota": nota,
             "nota_str": nota_txt.replace(".", ","),
@@ -200,7 +249,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli):
 def recopilar_candidatos():
     enviados = cargar_historial()
     candidatos = {}
-    # Películas: año actual o anterior (2025-2026). Series: cualquier año si estrena temporada nueva en la plataforma.
     anio_minimo_peli = datetime.now().year - 1
 
     for plataforma, url_cat in PLATAFORMAS.items():
@@ -224,19 +272,26 @@ def recopilar_candidatos():
                 if len(vistos_plat) > 35:
                     break
 
+                # Captura el texto del contenedor de la tarjeta en el catálogo (donde suele poner "Temporada X")
+                contenedor = a.find_parent(["div", "li", "td"])
+                contexto_cat = contenedor.get_text(" ", strip=True) if contenedor else a.get_text(" ", strip=True)
+
                 url_completa = f"https://www.filmaffinity.com/es/film{film_id}.html"
                 if film_id in candidatos:
                     if plataforma not in candidatos[film_id]["plataformas"]:
                         candidatos[film_id]["plataformas"].append(plataforma)
+                    if not candidatos[film_id]["temporada"]:
+                        candidatos[film_id]["temporada"] = extraer_temporada(contexto_cat)
                     continue
 
                 time.sleep(0.5)
-                info = obtener_detalles_ficha(url_completa, anio_minimo_peli)
+                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, contexto_cat)
                 if info:
                     info["id"] = film_id
                     info["plataformas"] = [plataforma]
                     candidatos[film_id] = info
-                    print(f"  [OK] {info['titulo']} ({info['anio']}) - {info['nota_str']} - {plataforma}")
+                    temp_log = f" [{info['temporada']}]" if info["temporada"] else ""
+                    print(f"  [OK] {info['titulo']}{temp_log} ({info['anio']}) - {info['nota_str']} - {plataforma}")
 
         except Exception as e:
             print(f"[ERROR] Plataforma {plataforma}: {e}")
@@ -318,7 +373,17 @@ def main():
     for idx, item in enumerate(top5):
         etiqueta = puestos[idx]
         anio_txt = f" ({item['anio']})" if item["anio"] and item["anio"] not in item["titulo"] else ""
-        tipo_txt = "Serie" if item["es_serie"] else "Película"
+
+        if item["es_serie"]:
+            if item["temporada"] == "Miniserie":
+                tipo_txt = "Miniserie"
+            elif item["temporada"]:
+                tipo_txt = f"Serie · {item['temporada']}"
+            else:
+                tipo_txt = "Serie"
+        else:
+            tipo_txt = "Película"
+
         hashtags = " ".join(HASHTAGS_PLATAFORMA.get(p, f"#{p.replace(' ', '')}") for p in item["plataformas"])
 
         ficha = (
