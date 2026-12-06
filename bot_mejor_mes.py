@@ -11,6 +11,7 @@ CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "-1003017550533")
 THREAD_ID = 3129
 
 HISTORIAL_FILE = "recomendados_enviados.txt"
+MENSAJES_FILE = "mensajes_mejor_mes.txt"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -60,6 +61,33 @@ def guardar_historial(ids):
             f.write(f"{fid}\n")
 
 
+def borrar_mensajes_anteriores():
+    if not os.path.exists(MENSAJES_FILE):
+        return
+    with open(MENSAJES_FILE, "r", encoding="utf-8") as f:
+        msg_ids = [line.strip() for line in f if line.strip()]
+
+    if not msg_ids:
+        return
+
+    print(f"Borrando {len(msg_ids)} mensajes del mes anterior...")
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMessage"
+    for mid in msg_ids:
+        try:
+            r = requests.post(url, json={"chat_id": CHAT_ID, "message_id": int(mid)}, timeout=10)
+            print(f"  Borrado msg {mid}: {r.status_code}")
+            time.sleep(0.3)
+        except Exception as e:
+            print(f"  [AVISO] No se pudo borrar msg {mid}: {e}")
+
+
+def guardar_mensajes_enviados(msg_ids):
+    with open(MENSAJES_FILE, "w", encoding="utf-8") as f:
+        for mid in msg_ids:
+            if mid:
+                f.write(f"{mid}\n")
+
+
 def limpiar_titulo(h1_tag):
     if not h1_tag:
         return "Sin título", False
@@ -81,13 +109,11 @@ def obtener_detalles_ficha(url_ficha):
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        # Título limpio y año
         h1 = soup.find("h1", id="main-title")
         titulo, es_serie = limpiar_titulo(h1)
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio = anio_tag.get_text(strip=True) if anio_tag else ""
 
-        # Nota FilmAffinity
         rating_tag = soup.find("div", id="movie-rat-avg")
         if not rating_tag:
             return None
@@ -100,14 +126,12 @@ def obtener_detalles_ficha(url_ficha):
         if nota < 5.8:
             return None
 
-        # País (filtro cine asiático/indio)
         pais_tag = soup.find("span", id="country-img")
         if pais_tag and pais_tag.find("img"):
             pais = pais_tag.find("img").get("alt", "").strip().lower()
             if any(p in pais for p in PAISES_EXCLUIDOS):
                 return None
 
-        # Géneros limpios
         generos = []
         for g in soup.select("dd.card-genres a"):
             txt = g.get_text(strip=True)
@@ -120,7 +144,6 @@ def obtener_detalles_ficha(url_ficha):
                 continue
             generos.append(txt)
 
-        # Póster HD
         poster_url = None
         img_box = soup.find("div", id="movie-main-image-container")
         if img_box:
@@ -206,7 +229,10 @@ def enviar_telegram_mensaje(texto):
         "disable_web_page_preview": True
     }
     r = requests.post(url, json=payload, timeout=15)
-    print("Mensaje Telegram:", r.status_code)
+    data = r.json() if r.status_code == 200 else {}
+    msg_id = data.get("result", {}).get("message_id")
+    print("Mensaje Telegram:", r.status_code, "ID:", msg_id)
+    return msg_id
 
 
 def enviar_telegram_foto(poster_url, caption):
@@ -219,9 +245,14 @@ def enviar_telegram_foto(poster_url, caption):
         "parse_mode": "HTML"
     }
     r = requests.post(url, json=payload, timeout=20)
-    if r.status_code != 200:
+    if r.status_code == 200:
+        data = r.json()
+        msg_id = data.get("result", {}).get("message_id")
+        print("Foto Telegram:", r.status_code, "ID:", msg_id)
+        return msg_id
+    else:
         print(f"[AVISO] Fallo con foto ({r.status_code}), enviando texto...")
-        enviar_telegram_mensaje(caption)
+        return enviar_telegram_mensaje(caption)
 
 
 def main():
@@ -233,6 +264,9 @@ def main():
         print("No se encontraron candidatos suficientes.")
         return
 
+    # Elimina los mensajes del mes anterior justo antes de publicar los nuevos
+    borrar_mensajes_anteriores()
+
     hoy = datetime.now()
     if hoy.day <= 3:
         mes_idx = (hoy.month - 2) % 12
@@ -240,13 +274,17 @@ def main():
         mes_idx = hoy.month - 1
     nombre_mes = MESES_ES[mes_idx]
 
+    mensajes_nuevos = []
+
     cabecera = (
         f"🏆 <b>TOP 5 · LO MEJOR DE {nombre_mes}</b>\n"
         f"🎬 <i>Selección imprescindible en streaming</i>\n\n"
         f"Estas son las <b>5 películas y series mejor valoradas</b> del mes entre todas las plataformas. "
         f"Tu dosis mensual de cine y series que sí merecen la pena. 💉🍿"
     )
-    enviar_telegram_mensaje(cabecera)
+    mid_cab = enviar_telegram_mensaje(cabecera)
+    if mid_cab:
+        mensajes_nuevos.append(mid_cab)
     time.sleep(1.5)
 
     medallas = ["🥇 PUESTO #1", "🥈 PUESTO #2", "🥉 PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5"]
@@ -269,15 +307,19 @@ def main():
         )
 
         if item["poster"]:
-            enviar_telegram_foto(item["poster"], ficha)
+            mid = enviar_telegram_foto(item["poster"], ficha)
         else:
-            enviar_telegram_mensaje(ficha)
+            mid = enviar_telegram_mensaje(ficha)
+
+        if mid:
+            mensajes_nuevos.append(mid)
 
         nuevos_ids.append(item["id"])
         time.sleep(1.5)
 
     guardar_historial(nuevos_ids)
-    print(f"Publicación completada con {len(nuevos_ids)} recomendaciones.")
+    guardar_mensajes_enviados(mensajes_nuevos)
+    print(f"Publicación completada con {len(nuevos_ids)} recomendaciones y {len(mensajes_nuevos)} mensajes registrados.")
 
 
 if __name__ == "__main__":
