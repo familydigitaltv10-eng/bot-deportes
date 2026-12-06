@@ -40,7 +40,8 @@ HASHTAGS_PLATAFORMA = {
 
 GENEROS_EXCLUIDOS = {
     "documental", "monólogo", "stand-up", "concierto", "reality",
-    "telefilm", "mediometraje", "cortometraje"
+    "telefilm", "mediometraje", "cortometraje", "religión", "biblia",
+    "telenovela", "soap opera"
 }
 
 GENEROS_IGNORAR_ETIQUETA = {
@@ -49,7 +50,8 @@ GENEROS_IGNORAR_ETIQUETA = {
 
 PAISES_EXCLUIDOS = {
     "india", "china", "corea del sur", "japón", "tailandia",
-    "filipinas", "indonesia", "taiwán", "hong kong"
+    "filipinas", "indonesia", "taiwán", "hong kong", "turquía",
+    "egipto", "nigeria", "pakistán"
 }
 
 MESES_ES = [
@@ -60,7 +62,7 @@ MESES_ES = [
 ORDINALES_TEMP = {
     "primera": "1", "segunda": "2", "tercera": "3", "cuarta": "4",
     "quinta": "5", "sexta": "6", "séptima": "7", "octava": "8",
-    "novena": "9", "décima": "10"
+    "novena": "9", "décima": "10", "undécima": "11", "duodécima": "12"
 }
 
 
@@ -107,15 +109,20 @@ def guardar_mensajes_enviados(msg_ids):
 def extraer_temporada(texto):
     if not texto:
         return ""
-    # Busca patrones como "Temporada 5", "Temp. 3", "T4", "Season 2"
-    m = re.search(r"(?:temporada|temp\.?|season)\s*(\d+)", texto, re.IGNORECASE)
+    m = re.search(r"(?:temporada|temp\.?|season)\s*(\d{1,2})", texto, re.IGNORECASE)
     if m:
         return f"Temporada {m.group(1)}"
-    m_t = re.search(r"\bT(\d{1,2})\b", texto)
+    m_ord_num = re.search(r"\b(\d{1,2})[ªºa\.]?\s*temporada\b", texto, re.IGNORECASE)
+    if m_ord_num:
+        return f"Temporada {m_ord_num.group(1)}"
+    m_t = re.search(r"(?:\b|\()T(\d{1,2})(?:\b|\))", texto)
     if m_t:
         return f"Temporada {m_t.group(1)}"
-    # Busca ordinales como "Quinta temporada"
-    m_ord = re.search(r"\b(primera|segunda|tercera|cuarta|quinta|sexta|séptima|octava|novena|décima)\s+temporada\b", texto, re.IGNORECASE)
+    m_ord = re.search(
+        r"\b(primera|segunda|tercera|cuarta|quinta|sexta|séptima|octava|novena|décima|undécima|duodécima)\s+temporada\b",
+        texto,
+        re.IGNORECASE
+    )
     if m_ord:
         num = ORDINALES_TEMP.get(m_ord.group(1).lower(), "")
         if num:
@@ -123,6 +130,23 @@ def extraer_temporada(texto):
     if re.search(r"\bminiserie\b", texto, re.IGNORECASE):
         return "Miniserie"
     return ""
+
+
+def obtener_contexto_tarjeta(enlace_a):
+    tarjeta = enlace_a.find_parent(
+        lambda tag: tag.name in ("div", "li", "article") and any(
+            c in " ".join(tag.get("class", []))
+            for c in ("movie-card", "mc-", "item", "card", "box", "fa-shadow")
+        )
+    )
+    if tarjeta:
+        return tarjeta.get_text(" ", strip=True)
+
+    padre = enlace_a
+    for _ in range(3):
+        if padre.parent and padre.parent.name in ("div", "li", "td"):
+            padre = padre.parent
+    return padre.get_text(" ", strip=True)
 
 
 def limpiar_titulo(soup):
@@ -156,6 +180,17 @@ def limpiar_titulo(soup):
     return "Título no disponible", es_serie, temporada
 
 
+def obtener_votos(soup):
+    """Extrae el número total de votos en FilmAffinity para medir popularidad real."""
+    count_tag = soup.find("div", id="movie-rat-count")
+    if not count_tag:
+        return 0
+    # FilmAffinity formatea miles con punto: "1.452 votos"
+    txt = count_tag.get_text(" ", strip=True).replace(".", "").replace(",", "")
+    m = re.search(r"(\d+)", txt)
+    return int(m.group(1)) if m else 0
+
+
 def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
@@ -165,7 +200,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
 
         titulo, es_serie, temporada = limpiar_titulo(soup)
 
-        # Si en el listado de novedades de la plataforma ponía la temporada, la aprovechamos
         if not temporada and contexto_catalogo:
             temporada = extraer_temporada(contexto_catalogo)
             if temporada:
@@ -186,13 +220,18 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
                 continue
             generos.append(txt)
 
-        # Si sigue sin temporada y es serie, revisamos la sinopsis por si indica "Tercera temporada de..."
         if es_serie and not temporada:
             sinopsis_tag = soup.find("dd", itemprop="description")
             if sinopsis_tag:
                 temporada = extraer_temporada(sinopsis_tag.get_text(" ", strip=True))
 
-        # Año: películas deben ser recientes; series pueden ser temporadas nuevas de años anteriores
+        if es_serie and not temporada:
+            for bloque in soup.select("dl.movie-info dd, div#seasons-container, div.seasons"):
+                temp_hallada = extraer_temporada(bloque.get_text(" ", strip=True))
+                if temp_hallada:
+                    temporada = temp_hallada
+                    break
+
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio_str = anio_tag.get_text(strip=True) if anio_tag else ""
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
@@ -201,6 +240,10 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
         if not es_serie and anio_num < anio_minimo_peli:
             return None
 
+        if es_serie and not temporada and anio_num and anio_num < datetime.now().year:
+            temporada = "Nueva temporada"
+
+        # Nota y votos (popularidad)
         rating_tag = soup.find("div", id="movie-rat-avg")
         if not rating_tag:
             return None
@@ -210,7 +253,10 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
         except ValueError:
             return None
 
-        if nota < 5.8:
+        votos = obtener_votos(soup)
+
+        # Descarta títulos desconocidos con muy pocos votos o nota baja
+        if nota < 5.8 or votos < 120:
             return None
 
         pais_tag = soup.find("span", id="country-img")
@@ -230,12 +276,18 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
                 if img_tag and img_tag.get("src"):
                     poster_url = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large")
 
+        # Puntuación ponderada: premia los títulos con gran volumen de votos y renombre
+        bonus_popularidad = min(votos / 2000.0, 0.9)
+        score_ranking = round(nota + bonus_popularidad, 3)
+
         return {
             "titulo": titulo,
             "es_serie": es_serie,
             "temporada": temporada,
             "anio": str(anio_num) if anio_num else "",
             "nota": nota,
+            "votos": votos,
+            "score": score_ranking,
             "nota_str": nota_txt.replace(".", ","),
             "generos": " · ".join(generos[:3]) if generos else ("Serie" if es_serie else "Cine"),
             "poster": poster_url,
@@ -272,16 +324,16 @@ def recopilar_candidatos():
                 if len(vistos_plat) > 35:
                     break
 
-                # Captura el texto del contenedor de la tarjeta en el catálogo (donde suele poner "Temporada X")
-                contenedor = a.find_parent(["div", "li", "td"])
-                contexto_cat = contenedor.get_text(" ", strip=True) if contenedor else a.get_text(" ", strip=True)
+                contexto_cat = obtener_contexto_tarjeta(a)
 
                 url_completa = f"https://www.filmaffinity.com/es/film{film_id}.html"
                 if film_id in candidatos:
                     if plataforma not in candidatos[film_id]["plataformas"]:
                         candidatos[film_id]["plataformas"].append(plataforma)
-                    if not candidatos[film_id]["temporada"]:
-                        candidatos[film_id]["temporada"] = extraer_temporada(contexto_cat)
+                    if not candidatos[film_id]["temporada"] or candidatos[film_id]["temporada"] == "Nueva temporada":
+                        temp_nueva = extraer_temporada(contexto_cat)
+                        if temp_nueva:
+                            candidatos[film_id]["temporada"] = temp_nueva
                     continue
 
                 time.sleep(0.5)
@@ -291,15 +343,18 @@ def recopilar_candidatos():
                     info["plataformas"] = [plataforma]
                     candidatos[film_id] = info
                     temp_log = f" [{info['temporada']}]" if info["temporada"] else ""
-                    print(f"  [OK] {info['titulo']}{temp_log} ({info['anio']}) - {info['nota_str']} - {plataforma}")
+                    print(f"  [OK] {info['titulo']}{temp_log} ({info['anio']}) - Nota: {info['nota_str']} ({info['votos']} votos) - {plataforma}")
 
         except Exception as e:
             print(f"[ERROR] Plataforma {plataforma}: {e}")
 
-    lista = sorted(candidatos.values(), key=lambda x: x["nota"], reverse=True)
-    top_altas = [x for x in lista if x["nota"] >= 6.3]
-    if len(top_altas) >= 5:
-        return top_altas[:5]
+    # Ordena por puntuación ponderada (calidad + popularidad real)
+    lista = sorted(candidatos.values(), key=lambda x: x["score"], reverse=True)
+
+    # Prioriza títulos muy populares (>= 300 votos y nota >= 6.2)
+    populares = [x for x in lista if x["votos"] >= 300 and x["nota"] >= 6.2]
+    if len(populares) >= 5:
+        return populares[:5]
     return lista[:5]
 
 
@@ -414,4 +469,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+        
