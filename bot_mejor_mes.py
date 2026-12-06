@@ -28,6 +28,16 @@ PLATAFORMAS = {
     "SkyShowtime": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"
 }
 
+HASHTAGS_PLATAFORMA = {
+    "Netflix": "#Netflix",
+    "Prime Video": "#PrimeVideo",
+    "Max": "#Max",
+    "Disney+": "#DisneyPlus",
+    "Movistar Plus+": "#MovistarPlus",
+    "Apple TV+": "#AppleTVPlus",
+    "SkyShowtime": "#SkyShowtime"
+}
+
 GENEROS_EXCLUIDOS = {
     "documental", "monólogo", "stand-up", "concierto", "reality",
     "telefilm", "mediometraje", "cortometraje"
@@ -88,18 +98,30 @@ def guardar_mensajes_enviados(msg_ids):
                 f.write(f"{mid}\n")
 
 
-def limpiar_titulo(h1_tag):
-    if not h1_tag:
-        return "Sin título", False
+def limpiar_titulo(soup):
+    h1_tag = soup.find("h1", id="main-title")
     es_serie = False
-    for span in h1_tag.find_all("span"):
-        txt_span = span.get_text(strip=True).lower()
-        if "serie" in txt_span:
-            es_serie = True
-        span.decompose()
-    titulo = h1_tag.get_text(" ", strip=True)
-    titulo = re.sub(r"\s+", " ", titulo).strip()
-    return titulo, es_serie
+
+    if h1_tag:
+        # Solo elimina spans que sean etiquetas de tipo ("Serie", "Miniserie"), nunca el título
+        for span in list(h1_tag.find_all("span")):
+            txt_span = span.get_text(strip=True).lower()
+            if txt_span in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or "serie" in txt_span and len(txt_span) < 18:
+                es_serie = True
+                span.decompose()
+        titulo = h1_tag.get_text(" ", strip=True)
+        titulo = re.sub(r"\s+", " ", titulo).strip()
+        if titulo:
+            return titulo, es_serie
+
+    # Respaldo por si el h1 estuviera vacío: meta og:title
+    meta_title = soup.find("meta", property="og:title")
+    if meta_title and meta_title.get("content"):
+        titulo = meta_title["content"].split("(")[0].strip()
+        if titulo:
+            return titulo, es_serie
+
+    return "Título no disponible", es_serie
 
 
 def obtener_detalles_ficha(url_ficha):
@@ -109,8 +131,7 @@ def obtener_detalles_ficha(url_ficha):
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        h1 = soup.find("h1", id="main-title")
-        titulo, es_serie = limpiar_titulo(h1)
+        titulo, es_serie = limpiar_titulo(soup)
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio = anio_tag.get_text(strip=True) if anio_tag else ""
 
@@ -264,14 +285,12 @@ def main():
         print("No se encontraron candidatos suficientes.")
         return
 
-    # Elimina los mensajes del mes anterior justo antes de publicar los nuevos
+    # Elimina los mensajes del mes anterior antes de publicar los nuevos
     borrar_mensajes_anteriores()
 
+    # Siempre muestra el mes recién terminado (ej. en diciembre -> NOVIEMBRE; el 1 de enero -> DICIEMBRE)
     hoy = datetime.now()
-    if hoy.day <= 3:
-        mes_idx = (hoy.month - 2) % 12
-    else:
-        mes_idx = hoy.month - 1
+    mes_idx = (hoy.month - 2) % 12
     nombre_mes = MESES_ES[mes_idx]
 
     mensajes_nuevos = []
@@ -279,7 +298,7 @@ def main():
     cabecera = (
         f"🏆 <b>TOP 5 · LO MEJOR DE {nombre_mes}</b>\n"
         f"🎬 <i>Selección imprescindible en streaming</i>\n\n"
-        f"Estas son las <b>5 películas y series mejor valoradas</b> del mes entre todas las plataformas. "
+        f"✨ <b>Las 5 joyas mejor valoradas</b> del mes entre todas las plataformas.\n\n"
         f"Tu dosis mensual de cine y series que sí merecen la pena. 💉🍿"
     )
     mid_cab = enviar_telegram_mensaje(cabecera)
@@ -294,13 +313,13 @@ def main():
         etiqueta = medallas[idx]
         anio_txt = f" ({item['anio']})" if item["anio"] and item["anio"] not in item["titulo"] else ""
         tipo_txt = "Serie" if item["es_serie"] else "Película"
-        plats = " / ".join(item["plataformas"])
+        hashtags = " ".join(HASHTAGS_PLATAFORMA.get(p, f"#{p.replace(' ', '')}") for p in item["plataformas"])
 
         ficha = (
             f"<b>{etiqueta}</b>\n"
+            f"📺 {hashtags}\n"
             f"🎬 <b>{item['titulo']}</b>{anio_txt}\n"
             f"🎞️ <b>Tipo:</b> {tipo_txt}\n"
-            f"📺 <b>Plataforma:</b> {plats}\n"
             f"🎭 <b>Género:</b> {item['generos']}\n"
             f"⭐ <b>Calificación:</b> {item['nota_str']}\n"
             f"🔗 <a href=\"{item['url']}\">Ver ficha en FilmAffinity</a>"
@@ -324,4 +343,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+        
