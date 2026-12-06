@@ -80,36 +80,44 @@ def obtener_mes_objetivo():
     return hoy.month - 1, hoy.year
 
 
-def cumple_mes_estreno(soup, mes_obj, anio_obj):
-    """Exige que la ficha acredite estreno/lanzamiento explícito en el mes y año objetivo."""
-    nombre_mes_lower = MESES_ES[mes_obj - 1].lower()
-    anio_str = str(anio_obj)
-
-    zonas_fecha = soup.select(
-        "dl.movie-info, div.movie-info, dd, table, .release-dates, .streaming-info"
+def extraer_mes_de_texto(texto):
+    """Detecta un mes explícito en encabezados de catálogo (ej. '24 de noviembre' o 'Estrenos noviembre')."""
+    if not texto:
+        return None
+    m = re.search(
+        r"\b(?:\d{1,2}\s+de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b",
+        texto.lower()
     )
+    return MESES_NUM[m.group(1)] if m else None
+
+
+def cumple_mes_estreno(soup, mes_obj, anio_obj):
+    """
+    Comprueba las fechas de estreno de la ficha:
+    - Si la ficha muestra una fecha concreta del año objetivo en un mes distinto (ej. agosto o diciembre), la descarta.
+    - Si la ficha solo muestra el año (habitual en streaming en FilmAffinity), la deja pasar para validarla por año.
+    """
+    zonas_fecha = soup.select("dl.movie-info, div.movie-info, dd")
     texto_info = " ".join(el.get_text(" ", strip=True) for el in zonas_fecha).lower()
 
     coincidencias = re.findall(
         r"\b\d{1,2}\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+de\s+(20\d{2})\b",
         texto_info
     )
-
-    if coincidencias:
-        fechas_anio_obj = [
-            MESES_NUM[mes_txt]
-            for mes_txt, anio_txt in coincidencias
-            if int(anio_txt) == anio_obj
-        ]
-        if fechas_anio_obj:
-            return (mes_obj in fechas_anio_obj) and (max(fechas_anio_obj) == mes_obj)
-        return False
-
-    patron_mes_anio = rf"\b(?:{nombre_mes_lower}\s+(?:de\s+)?{anio_str}|0?{mes_obj}[/-]{anio_str}|{anio_str}-0?{mes_obj})\b"
-    if re.search(patron_mes_anio, texto_info):
+    if not coincidencias:
         return True
 
-    return False
+    fechas_anio_obj = [
+        MESES_NUM[mes_txt]
+        for mes_txt, anio_txt in coincidencias
+        if int(anio_txt) == anio_obj
+    ]
+
+    if fechas_anio_obj:
+        # Descarta estrenos explícitos de meses anteriores (ej. agosto) o posteriores (ej. diciembre) dentro del mismo año
+        return (mes_obj in fechas_anio_obj) and (max(fechas_anio_obj) == mes_obj)
+
+    return True
 
 
 def cargar_historial():
@@ -247,7 +255,7 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        # Filtro estricto por mes de estreno para descartar títulos de meses pasados
+        # Descarta fichas que muestren fecha explícita de meses anteriores o posteriores del mismo año
         if not cumple_mes_estreno(soup, mes_obj, anio_obj):
             return None
 
@@ -284,6 +292,7 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
         anio_num = int(m_anio.group(1)) if m_anio else 0
 
+        # Actualidad estricta: películas del año objetivo o anterior; series igual salvo temporada nueva explícita
         if not es_serie and anio_num < anio_minimo_peli:
             return None
         if es_serie and anio_num < anio_minimo_serie and not temporada:
@@ -348,20 +357,33 @@ def recopilar_candidatos():
     enviados = cargar_historial()
     candidatos = {}
     mes_obj, anio_obj = obtener_mes_objetivo()
-    anio_actual = datetime.now().year
-    anio_minimo_peli = anio_actual - 1
-    anio_minimo_serie = anio_actual - 2
+    anio_minimo_peli = anio_obj - 1
+    anio_minimo_serie = anio_obj - 1
 
     for plataforma, url_cat in PLATAFORMAS.items():
         print(f"Analizando {plataforma}...")
         try:
             r = requests.get(url_cat, headers=HEADERS, timeout=15)
             soup = BeautifulSoup(r.text, "html.parser")
-            enlaces = soup.select("a[href*='/es/film']")
             vistos_plat = set()
+            mes_bloque_actual = None
 
-            for a in enlaces:
-                href = a.get("href", "")
+            # Recorre encabezados de fecha y enlaces en orden cronológico del catálogo
+            for nodo in soup.select("h2, h3, div.date, span.date, a[href*='/es/film']"):
+                if nodo.name != "a":
+                    mes_detectado = extraer_mes_de_texto(nodo.get_text(" ", strip=True))
+                    if mes_detectado:
+                        mes_bloque_actual = mes_detectado
+                        # Si el listado ya bajó a un mes anterior al objetivo, detenemos esta plataforma
+                        if mes_obj > 1 and mes_bloque_actual < mes_obj:
+                            break
+                    continue
+
+                # Si el bloque actual pertenece al mes en curso (ej. diciembre cuando buscamos noviembre), lo saltamos
+                if mes_bloque_actual and mes_bloque_actual != mes_obj:
+                    continue
+
+                href = nodo.get("href", "")
                 m = re.search(r"/es/film(\d+)\.html", href)
                 if not m:
                     continue
@@ -374,7 +396,10 @@ def recopilar_candidatos():
                 if posicion_cat > 40:
                     break
 
-                contexto_cat = obtener_contexto_tarjeta(a)
+                contexto_cat = obtener_contexto_tarjeta(nodo)
+                mes_tarjeta = extraer_mes_de_texto(contexto_cat)
+                if mes_tarjeta and mes_tarjeta != mes_obj:
+                    continue
 
                 url_completa = f"https://www.filmaffinity.com/es/film{film_id}.html"
                 if film_id in candidatos:
@@ -522,9 +547,4 @@ def main():
         time.sleep(1.5)
 
     guardar_historial(nuevos_ids)
-    guardar_mensajes_enviados(mensajes_nuevos)
-    print(f"Publicación completada con {len(nuevos_ids)} recomendaciones y {len(mensajes_nuevos)} mensajes registrados.")
-
-
-if __name__ == "__main__":
-    main()
+    guardar_mensajes_enviados(mensajes_nue
