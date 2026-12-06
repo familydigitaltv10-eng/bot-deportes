@@ -181,17 +181,24 @@ def limpiar_titulo(soup):
 
 
 def obtener_votos(soup):
-    """Extrae el número total de votos en FilmAffinity para medir popularidad real."""
-    count_tag = soup.find("div", id="movie-rat-count")
-    if not count_tag:
-        return 0
-    # FilmAffinity formatea miles con punto: "1.452 votos"
-    txt = count_tag.get_text(" ", strip=True).replace(".", "").replace(",", "")
-    m = re.search(r"(\d+)", txt)
-    return int(m.group(1)) if m else 0
+    """Extrae el número total de votos desde cualquiera de los selectores de FilmAffinity."""
+    for selector in [
+        '[itemprop="ratingCount"]',
+        '#movie-rat-count',
+        '.rat-count',
+        '#rat-count-box'
+    ]:
+        tag = soup.select_one(selector)
+        if tag:
+            raw = tag.get("content") or tag.get_text(" ", strip=True)
+            txt = str(raw).replace(".", "").replace(",", "")
+            m = re.search(r"(\d+)", txt)
+            if m:
+                return int(m.group(1))
+    return 0
 
 
-def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
+def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_catalogo=""):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -243,7 +250,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
         if es_serie and not temporada and anio_num and anio_num < datetime.now().year:
             temporada = "Nueva temporada"
 
-        # Nota y votos (popularidad)
         rating_tag = soup.find("div", id="movie-rat-avg")
         if not rating_tag:
             return None
@@ -253,10 +259,12 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
         except ValueError:
             return None
 
-        votos = obtener_votos(soup)
+        if nota < 5.6:
+            return None
 
-        # Descarta títulos desconocidos con muy pocos votos o nota baja
-        if nota < 5.8 or votos < 120:
+        votos = obtener_votos(soup)
+        # Si FilmAffinity reporta votos explícitos y son poquísimos (< 60), es un estreno ultra minoritario
+        if votos > 0 and votos < 60:
             return None
 
         pais_tag = soup.find("span", id="country-img")
@@ -276,9 +284,10 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, contexto_catalogo=""):
                 if img_tag and img_tag.get("src"):
                     poster_url = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large")
 
-        # Puntuación ponderada: premia los títulos con gran volumen de votos y renombre
-        bonus_popularidad = min(votos / 2000.0, 0.9)
-        score_ranking = round(nota + bonus_popularidad, 3)
+        # Puntuación ponderada: premia los títulos con más votos y los destacados en portada de FilmAffinity
+        bonus_votos = min(votos / 1500.0, 1.0) if votos > 0 else 0.0
+        bonus_portada = max(0.0, (15 - posicion_cat) * 0.03)
+        score_ranking = round(nota + bonus_votos + bonus_portada, 3)
 
         return {
             "titulo": titulo,
@@ -320,8 +329,9 @@ def recopilar_candidatos():
                 if film_id in enviados or film_id in vistos_plat:
                     continue
                 vistos_plat.add(film_id)
+                posicion_cat = len(vistos_plat)
 
-                if len(vistos_plat) > 35:
+                if posicion_cat > 35:
                     break
 
                 contexto_cat = obtener_contexto_tarjeta(a)
@@ -337,7 +347,7 @@ def recopilar_candidatos():
                     continue
 
                 time.sleep(0.5)
-                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, contexto_cat)
+                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, posicion_cat, contexto_cat)
                 if info:
                     info["id"] = film_id
                     info["plataformas"] = [plataforma]
@@ -348,11 +358,8 @@ def recopilar_candidatos():
         except Exception as e:
             print(f"[ERROR] Plataforma {plataforma}: {e}")
 
-    # Ordena por puntuación ponderada (calidad + popularidad real)
     lista = sorted(candidatos.values(), key=lambda x: x["score"], reverse=True)
-
-    # Prioriza títulos muy populares (>= 300 votos y nota >= 6.2)
-    populares = [x for x in lista if x["votos"] >= 300 and x["nota"] >= 6.2]
+    populares = [x for x in lista if x["nota"] >= 6.0 and (x["votos"] >= 200 or x["votos"] == 0)]
     if len(populares) >= 5:
         return populares[:5]
     return lista[:5]
@@ -469,4 +476,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+    
