@@ -114,7 +114,6 @@ def cumple_mes_estreno(soup, mes_obj, anio_obj):
     ]
 
     if fechas_anio_obj:
-        # Descarta estrenos explícitos de meses anteriores (ej. agosto) o posteriores (ej. diciembre) dentro del mismo año
         return (mes_obj in fechas_anio_obj) and (max(fechas_anio_obj) == mes_obj)
 
     return True
@@ -547,4 +546,5 @@ def main():
         time.sleep(1.5)
 
     guardar_historial(nuevos_ids)
-    guardar_mensajes_enviados(mensajes_nue
+    guardar_mensajes_enviados(mensajes_nuevos)
+    print(f"Publicación completada con {len(nuevos_ids)} recomendaciones y {len(mensajes_nuevos)} mensajes registrados
