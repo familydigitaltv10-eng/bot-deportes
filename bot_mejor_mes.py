@@ -133,20 +133,16 @@ def extraer_temporada(texto):
 
 
 def obtener_contexto_tarjeta(enlace_a):
+    """Lee únicamente el contenedor inmediato de esa película/serie para no mezclar tarjetas vecinas."""
     tarjeta = enlace_a.find_parent(
-        lambda tag: tag.name in ("div", "li", "article") and any(
+        lambda tag: tag.name in ("div", "li") and any(
             c in " ".join(tag.get("class", []))
-            for c in ("movie-card", "mc-", "item", "card", "box", "fa-shadow")
+            for c in ("movie-card", "mc-info-container", "fa-shadow")
         )
     )
     if tarjeta:
         return tarjeta.get_text(" ", strip=True)
-
-    padre = enlace_a
-    for _ in range(3):
-        if padre.parent and padre.parent.name in ("div", "li", "td"):
-            padre = padre.parent
-    return padre.get_text(" ", strip=True)
+    return enlace_a.get_text(" ", strip=True)
 
 
 def limpiar_titulo(soup):
@@ -181,7 +177,6 @@ def limpiar_titulo(soup):
 
 
 def obtener_votos(soup):
-    """Extrae el número total de votos desde cualquiera de los selectores de FilmAffinity."""
     for selector in [
         '[itemprop="ratingCount"]',
         '#movie-rat-count',
@@ -198,7 +193,7 @@ def obtener_votos(soup):
     return 0
 
 
-def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_catalogo=""):
+def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posicion_cat, contexto_catalogo=""):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -208,8 +203,9 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_c
         titulo, es_serie, temporada = limpiar_titulo(soup)
 
         if not temporada and contexto_catalogo:
-            temporada = extraer_temporada(contexto_catalogo)
-            if temporada:
+            temp_cat = extraer_temporada(contexto_catalogo)
+            if temp_cat:
+                temporada = temp_cat
                 es_serie = True
 
         # Géneros y detección de serie
@@ -244,7 +240,10 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_c
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
         anio_num = int(m_anio.group(1)) if m_anio else 0
 
+        # Filtro de actualidad: películas >= año-1; series >= año-3 (evita series viejas de 2017/2019)
         if not es_serie and anio_num < anio_minimo_peli:
+            return None
+        if es_serie and anio_num < anio_minimo_serie:
             return None
 
         if es_serie and not temporada and anio_num and anio_num < datetime.now().year:
@@ -259,11 +258,10 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_c
         except ValueError:
             return None
 
-        if nota < 5.6:
+        if nota < 5.7:
             return None
 
         votos = obtener_votos(soup)
-        # Si FilmAffinity reporta votos explícitos y son poquísimos (< 60), es un estreno ultra minoritario
         if votos > 0 and votos < 60:
             return None
 
@@ -284,7 +282,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_c
                 if img_tag and img_tag.get("src"):
                     poster_url = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large")
 
-        # Puntuación ponderada: premia los títulos con más votos y los destacados en portada de FilmAffinity
         bonus_votos = min(votos / 1500.0, 1.0) if votos > 0 else 0.0
         bonus_portada = max(0.0, (15 - posicion_cat) * 0.03)
         score_ranking = round(nota + bonus_votos + bonus_portada, 3)
@@ -310,7 +307,9 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, posicion_cat, contexto_c
 def recopilar_candidatos():
     enviados = cargar_historial()
     candidatos = {}
-    anio_minimo_peli = datetime.now().year - 1
+    anio_actual = datetime.now().year
+    anio_minimo_peli = anio_actual - 1
+    anio_minimo_serie = anio_actual - 3
 
     for plataforma, url_cat in PLATAFORMAS.items():
         print(f"Analizando {plataforma}...")
@@ -347,22 +346,30 @@ def recopilar_candidatos():
                     continue
 
                 time.sleep(0.5)
-                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, posicion_cat, contexto_cat)
+                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, anio_minimo_serie, posicion_cat, contexto_cat)
                 if info:
                     info["id"] = film_id
                     info["plataformas"] = [plataforma]
                     candidatos[film_id] = info
+                    tipo_lbl = "SERIE" if info["es_serie"] else "PELI"
                     temp_log = f" [{info['temporada']}]" if info["temporada"] else ""
-                    print(f"  [OK] {info['titulo']}{temp_log} ({info['anio']}) - Nota: {info['nota_str']} ({info['votos']} votos) - {plataforma}")
+                    print(f"  [OK][{tipo_lbl}] {info['titulo']}{temp_log} ({info['anio']}) - Nota: {info['nota_str']} ({info['votos']} votos) - {plataforma}")
 
         except Exception as e:
             print(f"[ERROR] Plataforma {plataforma}: {e}")
 
-    lista = sorted(candidatos.values(), key=lambda x: x["score"], reverse=True)
-    populares = [x for x in lista if x["nota"] >= 6.0 and (x["votos"] >= 200 or x["votos"] == 0)]
-    if len(populares) >= 5:
-        return populares[:5]
-    return lista[:5]
+    pelis = sorted([x for x in candidatos.values() if not x["es_serie"]], key=lambda x: x["score"], reverse=True)
+    series = sorted([x for x in candidatos.values() if x["es_serie"]], key=lambda x: x["score"], reverse=True)
+
+    # Selección equilibrada: máximo 3 películas y 3 series para garantizar variedad en el Top 5
+    seleccion = pelis[:3] + series[:2]
+    if len(seleccion) < 5:
+        usados = {x["id"] for x in seleccion}
+        resto = sorted([x for x in candidatos.values() if x["id"] not in usados], key=lambda x: x["score"], reverse=True)
+        seleccion.extend(resto[: 5 - len(seleccion)])
+
+    seleccion = sorted(seleccion, key=lambda x: x["score"], reverse=True)
+    return seleccion[:5]
 
 
 def enviar_telegram_mensaje(texto):
