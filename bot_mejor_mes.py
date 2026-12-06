@@ -548,3 +548,5 @@ def main():
     guardar_historial(nuevos_ids)
     guardar_mensajes_enviados(mensajes_nuevos)
     print(f"Publicación completada con {len(nuevos_ids)} recomendaciones y {len(mensajes_nuevos)} mensajes registrados
+    if __name__ == "__main__":
+    main()
