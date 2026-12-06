@@ -103,10 +103,9 @@ def limpiar_titulo(soup):
     es_serie = False
 
     if h1_tag:
-        # Solo elimina spans que sean etiquetas de tipo ("Serie", "Miniserie"), nunca el título
         for span in list(h1_tag.find_all("span")):
             txt_span = span.get_text(strip=True).lower()
-            if txt_span in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or "serie" in txt_span and len(txt_span) < 18:
+            if txt_span in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or ("serie" in txt_span and len(txt_span) < 18):
                 es_serie = True
                 span.decompose()
         titulo = h1_tag.get_text(" ", strip=True)
@@ -114,7 +113,6 @@ def limpiar_titulo(soup):
         if titulo:
             return titulo, es_serie
 
-    # Respaldo por si el h1 estuviera vacío: meta og:title
     meta_title = soup.find("meta", property="og:title")
     if meta_title and meta_title.get("content"):
         titulo = meta_title["content"].split("(")[0].strip()
@@ -124,7 +122,7 @@ def limpiar_titulo(soup):
     return "Título no disponible", es_serie
 
 
-def obtener_detalles_ficha(url_ficha):
+def obtener_detalles_ficha(url_ficha, anio_minimo_peli):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
         if r.status_code != 200:
@@ -132,8 +130,28 @@ def obtener_detalles_ficha(url_ficha):
         soup = BeautifulSoup(r.text, "html.parser")
 
         titulo, es_serie = limpiar_titulo(soup)
+
+        # Géneros y detección de serie
+        generos = []
+        for g in soup.select("dd.card-genres a"):
+            txt = g.get_text(strip=True)
+            if not txt:
+                continue
+            if txt.lower() in GENEROS_EXCLUIDOS:
+                return None
+            if txt.lower() in GENEROS_IGNORAR_ETIQUETA:
+                es_serie = True
+                continue
+            generos.append(txt)
+
+        # Año: para películas exige estreno reciente; para series permite temporadas nuevas de series ya empezadas
         anio_tag = soup.find("dd", itemprop="datePublished")
-        anio = anio_tag.get_text(strip=True) if anio_tag else ""
+        anio_str = anio_tag.get_text(strip=True) if anio_tag else ""
+        m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
+        anio_num = int(m_anio.group(1)) if m_anio else 0
+
+        if not es_serie and anio_num < anio_minimo_peli:
+            return None
 
         rating_tag = soup.find("div", id="movie-rat-avg")
         if not rating_tag:
@@ -153,18 +171,6 @@ def obtener_detalles_ficha(url_ficha):
             if any(p in pais for p in PAISES_EXCLUIDOS):
                 return None
 
-        generos = []
-        for g in soup.select("dd.card-genres a"):
-            txt = g.get_text(strip=True)
-            if not txt:
-                continue
-            if txt.lower() in GENEROS_EXCLUIDOS:
-                return None
-            if txt.lower() in GENEROS_IGNORAR_ETIQUETA:
-                es_serie = True
-                continue
-            generos.append(txt)
-
         poster_url = None
         img_box = soup.find("div", id="movie-main-image-container")
         if img_box:
@@ -179,7 +185,7 @@ def obtener_detalles_ficha(url_ficha):
         return {
             "titulo": titulo,
             "es_serie": es_serie,
-            "anio": anio,
+            "anio": str(anio_num) if anio_num else "",
             "nota": nota,
             "nota_str": nota_txt.replace(".", ","),
             "generos": " · ".join(generos[:3]) if generos else ("Serie" if es_serie else "Cine"),
@@ -194,6 +200,8 @@ def obtener_detalles_ficha(url_ficha):
 def recopilar_candidatos():
     enviados = cargar_historial()
     candidatos = {}
+    # Películas: año actual o anterior (2025-2026). Series: cualquier año si estrena temporada nueva en la plataforma.
+    anio_minimo_peli = datetime.now().year - 1
 
     for plataforma, url_cat in PLATAFORMAS.items():
         print(f"Analizando {plataforma}...")
@@ -213,7 +221,7 @@ def recopilar_candidatos():
                     continue
                 vistos_plat.add(film_id)
 
-                if len(vistos_plat) > 30:
+                if len(vistos_plat) > 35:
                     break
 
                 url_completa = f"https://www.filmaffinity.com/es/film{film_id}.html"
@@ -223,12 +231,12 @@ def recopilar_candidatos():
                     continue
 
                 time.sleep(0.5)
-                info = obtener_detalles_ficha(url_completa)
+                info = obtener_detalles_ficha(url_completa, anio_minimo_peli)
                 if info:
                     info["id"] = film_id
                     info["plataformas"] = [plataforma]
                     candidatos[film_id] = info
-                    print(f"  [OK] {info['titulo']} ({info['nota_str']}) - {plataforma}")
+                    print(f"  [OK] {info['titulo']} ({info['anio']}) - {info['nota_str']} - {plataforma}")
 
         except Exception as e:
             print(f"[ERROR] Plataforma {plataforma}: {e}")
@@ -285,10 +293,8 @@ def main():
         print("No se encontraron candidatos suficientes.")
         return
 
-    # Elimina los mensajes del mes anterior antes de publicar los nuevos
     borrar_mensajes_anteriores()
 
-    # Siempre muestra el mes recién terminado (ej. en diciembre -> NOVIEMBRE; el 1 de enero -> DICIEMBRE)
     hoy = datetime.now()
     mes_idx = (hoy.month - 2) % 12
     nombre_mes = MESES_ES[mes_idx]
@@ -306,11 +312,11 @@ def main():
         mensajes_nuevos.append(mid_cab)
     time.sleep(1.5)
 
-    medallas = ["🥇 PUESTO #1", "🥈 PUESTO #2", "🥉 PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5"]
+    puestos = ["1️⃣ PUESTO #1", "2️⃣ PUESTO #2", "3️⃣ PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5"]
     nuevos_ids = []
 
     for idx, item in enumerate(top5):
-        etiqueta = medallas[idx]
+        etiqueta = puestos[idx]
         anio_txt = f" ({item['anio']})" if item["anio"] and item["anio"] not in item["titulo"] else ""
         tipo_txt = "Serie" if item["es_serie"] else "Película"
         hashtags = " ".join(HASHTAGS_PLATAFORMA.get(p, f"#{p.replace(' ', '')}") for p in item["plataformas"])
@@ -343,4 +349,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+    
