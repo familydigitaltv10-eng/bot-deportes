@@ -133,11 +133,11 @@ def extraer_temporada(texto):
 
 
 def obtener_contexto_tarjeta(enlace_a):
-    """Lee únicamente el contenedor inmediato de esa película/serie para no mezclar tarjetas vecinas."""
+    """Lee únicamente el bloque de la tarjeta de esa película/serie en el listado de novedades."""
     tarjeta = enlace_a.find_parent(
         lambda tag: tag.name in ("div", "li") and any(
             c in " ".join(tag.get("class", []))
-            for c in ("movie-card", "mc-info-container", "fa-shadow")
+            for c in ("movie-card", "mc-right", "mc-info-container", "fa-shadow")
         )
     )
     if tarjeta:
@@ -177,11 +177,12 @@ def limpiar_titulo(soup):
 
 
 def obtener_votos(soup):
+    """Extrae los votos reales en FilmAffinity desde #movie-rat-count o schema ratingCount."""
     for selector in [
+        "#movie-rat-count",
         '[itemprop="ratingCount"]',
-        '#movie-rat-count',
-        '.rat-count',
-        '#rat-count-box'
+        ".rat-count",
+        "#rat-count-box"
     ]:
         tag = soup.select_one(selector)
         if tag:
@@ -202,6 +203,7 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
 
         titulo, es_serie, temporada = limpiar_titulo(soup)
 
+        # Solo aplica temporada desde catálogo si contiene mención explícita ("Temporada X", "TX", "Miniserie")
         if not temporada and contexto_catalogo:
             temp_cat = extraer_temporada(contexto_catalogo)
             if temp_cat:
@@ -228,26 +230,16 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
             if sinopsis_tag:
                 temporada = extraer_temporada(sinopsis_tag.get_text(" ", strip=True))
 
-        if es_serie and not temporada:
-            for bloque in soup.select("dl.movie-info dd, div#seasons-container, div.seasons"):
-                temp_hallada = extraer_temporada(bloque.get_text(" ", strip=True))
-                if temp_hallada:
-                    temporada = temp_hallada
-                    break
-
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio_str = anio_tag.get_text(strip=True) if anio_tag else ""
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
         anio_num = int(m_anio.group(1)) if m_anio else 0
 
-        # Filtro de actualidad: películas >= año-1; series >= año-3 (evita series viejas de 2017/2019)
+        # Filtro de actualidad: películas >= año-1; series >= año-2 (o anterior solo si marca temporada explícita)
         if not es_serie and anio_num < anio_minimo_peli:
             return None
-        if es_serie and anio_num < anio_minimo_serie:
+        if es_serie and anio_num < anio_minimo_serie and not temporada:
             return None
-
-        if es_serie and not temporada and anio_num and anio_num < datetime.now().year:
-            temporada = "Nueva temporada"
 
         rating_tag = soup.find("div", id="movie-rat-avg")
         if not rating_tag:
@@ -258,11 +250,12 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
         except ValueError:
             return None
 
-        if nota < 5.7:
+        if nota < 5.8:
             return None
 
         votos = obtener_votos(soup)
-        if votos > 0 and votos < 60:
+        # Descarta títulos minoritarios con pocos votos cuando el contador es visible
+        if votos > 0 and votos < 100:
             return None
 
         pais_tag = soup.find("span", id="country-img")
@@ -282,7 +275,8 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
                 if img_tag and img_tag.get("src"):
                     poster_url = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large")
 
-        bonus_votos = min(votos / 1500.0, 1.0) if votos > 0 else 0.0
+        # Puntuación ponderada: premia títulos de gran renombre (muchos votos + buena nota + destacados arriba)
+        bonus_votos = min(votos / 1200.0, 1.2) if votos > 0 else 0.0
         bonus_portada = max(0.0, (15 - posicion_cat) * 0.03)
         score_ranking = round(nota + bonus_votos + bonus_portada, 3)
 
@@ -309,7 +303,7 @@ def recopilar_candidatos():
     candidatos = {}
     anio_actual = datetime.now().year
     anio_minimo_peli = anio_actual - 1
-    anio_minimo_serie = anio_actual - 3
+    anio_minimo_serie = anio_actual - 2
 
     for plataforma, url_cat in PLATAFORMAS.items():
         print(f"Analizando {plataforma}...")
@@ -330,7 +324,8 @@ def recopilar_candidatos():
                 vistos_plat.add(film_id)
                 posicion_cat = len(vistos_plat)
 
-                if posicion_cat > 35:
+                # Analiza los 40 primeros títulos de cada plataforma para tener margen suficiente para el Top 10
+                if posicion_cat > 40:
                     break
 
                 contexto_cat = obtener_contexto_tarjeta(a)
@@ -339,13 +334,13 @@ def recopilar_candidatos():
                 if film_id in candidatos:
                     if plataforma not in candidatos[film_id]["plataformas"]:
                         candidatos[film_id]["plataformas"].append(plataforma)
-                    if not candidatos[film_id]["temporada"] or candidatos[film_id]["temporada"] == "Nueva temporada":
+                    if not candidatos[film_id]["temporada"]:
                         temp_nueva = extraer_temporada(contexto_cat)
                         if temp_nueva:
                             candidatos[film_id]["temporada"] = temp_nueva
                     continue
 
-                time.sleep(0.5)
+                time.sleep(0.45)
                 info = obtener_detalles_ficha(url_completa, anio_minimo_peli, anio_minimo_serie, posicion_cat, contexto_cat)
                 if info:
                     info["id"] = film_id
@@ -361,15 +356,15 @@ def recopilar_candidatos():
     pelis = sorted([x for x in candidatos.values() if not x["es_serie"]], key=lambda x: x["score"], reverse=True)
     series = sorted([x for x in candidatos.values() if x["es_serie"]], key=lambda x: x["score"], reverse=True)
 
-    # Selección equilibrada: máximo 3 películas y 3 series para garantizar variedad en el Top 5
-    seleccion = pelis[:3] + series[:2]
-    if len(seleccion) < 5:
+    # Top 10 equilibrado: hasta 5 películas + hasta 5 series de mayor renombre y nota
+    seleccion = pelis[:5] + series[:5]
+    if len(seleccion) < 10:
         usados = {x["id"] for x in seleccion}
         resto = sorted([x for x in candidatos.values() if x["id"] not in usados], key=lambda x: x["score"], reverse=True)
-        seleccion.extend(resto[: 5 - len(seleccion)])
+        seleccion.extend(resto[: 10 - len(seleccion)])
 
     seleccion = sorted(seleccion, key=lambda x: x["score"], reverse=True)
-    return seleccion[:5]
+    return seleccion[:10]
 
 
 def enviar_telegram_mensaje(texto):
@@ -412,8 +407,8 @@ def main():
     if not BOT_TOKEN:
         raise RuntimeError("Falta TELEGRAM_BOT_TOKEN")
 
-    top5 = recopilar_candidatos()
-    if not top5:
+    top10 = recopilar_candidatos()
+    if not top10:
         print("No se encontraron candidatos suficientes.")
         return
 
@@ -426,9 +421,9 @@ def main():
     mensajes_nuevos = []
 
     cabecera = (
-        f"🏆 <b>TOP 5 · LO MEJOR DE {nombre_mes}</b>\n"
+        f"🏆 <b>TOP 10 · LO MEJOR DE {nombre_mes}</b>\n"
         f"🎬 <i>Selección imprescindible en streaming</i>\n\n"
-        f"✨ <b>Las 5 joyas mejor valoradas</b> del mes entre todas las plataformas.\n\n"
+        f"✨ <b>Las 10 joyas mejor valoradas</b> del mes entre todas las plataformas.\n\n"
         f"Tu dosis mensual de cine y series que sí merecen la pena. 💉🍿"
     )
     mid_cab = enviar_telegram_mensaje(cabecera)
@@ -436,10 +431,13 @@ def main():
         mensajes_nuevos.append(mid_cab)
     time.sleep(1.5)
 
-    puestos = ["1️⃣ PUESTO #1", "2️⃣ PUESTO #2", "3️⃣ PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5"]
+    puestos = [
+        "1️⃣ PUESTO #1", "2️⃣ PUESTO #2", "3️⃣ PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5",
+        "6️⃣ PUESTO #6", "7️⃣ PUESTO #7", "8️⃣ PUESTO #8", "9️⃣ PUESTO #9", "🔟 PUESTO #10"
+    ]
     nuevos_ids = []
 
-    for idx, item in enumerate(top5):
+    for idx, item in enumerate(top10):
         etiqueta = puestos[idx]
         anio_txt = f" ({item['anio']})" if item["anio"] and item["anio"] not in item["titulo"] else ""
 
