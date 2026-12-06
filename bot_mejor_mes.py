@@ -81,30 +81,35 @@ def obtener_mes_objetivo():
 
 
 def cumple_mes_estreno(soup, mes_obj, anio_obj):
-    """Filtra por el mes exacto de estreno para evitar estrenos de meses anteriores."""
-    texto_info = " ".join(
-        el.get_text(" ", strip=True)
-        for el in soup.select("dl.movie-info, div.movie-info, dd")
-    ).lower()
+    """Exige que la ficha acredite estreno/lanzamiento explícito en el mes y año objetivo."""
+    nombre_mes_lower = MESES_ES[mes_obj - 1].lower()
+    anio_str = str(anio_obj)
+
+    zonas_fecha = soup.select(
+        "dl.movie-info, div.movie-info, dd, table, .release-dates, .streaming-info"
+    )
+    texto_info = " ".join(el.get_text(" ", strip=True) for el in zonas_fecha).lower()
 
     coincidencias = re.findall(
         r"\b\d{1,2}\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+de\s+(20\d{2})\b",
         texto_info
     )
-    if not coincidencias:
+
+    if coincidencias:
+        fechas_anio_obj = [
+            MESES_NUM[mes_txt]
+            for mes_txt, anio_txt in coincidencias
+            if int(anio_txt) == anio_obj
+        ]
+        if fechas_anio_obj:
+            return (mes_obj in fechas_anio_obj) and (max(fechas_anio_obj) == mes_obj)
+        return False
+
+    patron_mes_anio = rf"\b(?:{nombre_mes_lower}\s+(?:de\s+)?{anio_str}|0?{mes_obj}[/-]{anio_str}|{anio_str}-0?{mes_obj})\b"
+    if re.search(patron_mes_anio, texto_info):
         return True
 
-    fechas_anio_obj = [
-        MESES_NUM[mes_txt]
-        for mes_txt, anio_txt in coincidencias
-        if int(anio_txt) == anio_obj
-    ]
-
-    if fechas_anio_obj:
-        return max(fechas_anio_obj) == mes_obj
-
-    anios_encontrados = [int(a) for _, a in coincidencias]
-    return max(anios_encontrados) >= anio_obj
+    return False
 
 
 def cargar_historial():
