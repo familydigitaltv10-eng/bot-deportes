@@ -59,11 +59,52 @@ MESES_ES = [
     "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"
 ]
 
+MESES_NUM = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4,
+    "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+    "septiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12
+}
+
 ORDINALES_TEMP = {
     "primera": "1", "segunda": "2", "tercera": "3", "cuarta": "4",
     "quinta": "5", "sexta": "6", "séptima": "7", "octava": "8",
     "novena": "9", "décima": "10", "undécima": "11", "duodécima": "12"
 }
+
+
+def obtener_mes_objetivo():
+    """Devuelve (mes, año) del mes recién terminado."""
+    hoy = datetime.now()
+    if hoy.month == 1:
+        return 12, hoy.year - 1
+    return hoy.month - 1, hoy.year
+
+
+def cumple_mes_estreno(soup, mes_obj, anio_obj):
+    """Filtra por el mes exacto de estreno para evitar estrenos de meses anteriores."""
+    texto_info = " ".join(
+        el.get_text(" ", strip=True)
+        for el in soup.select("dl.movie-info, div.movie-info, dd")
+    ).lower()
+
+    coincidencias = re.findall(
+        r"\b\d{1,2}\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+de\s+(20\d{2})\b",
+        texto_info
+    )
+    if not coincidencias:
+        return True
+
+    fechas_anio_obj = [
+        MESES_NUM[mes_txt]
+        for mes_txt, anio_txt in coincidencias
+        if int(anio_txt) == anio_obj
+    ]
+
+    if fechas_anio_obj:
+        return max(fechas_anio_obj) == mes_obj
+
+    anios_encontrados = [int(a) for _, a in coincidencias]
+    return max(anios_encontrados) >= anio_obj
 
 
 def cargar_historial():
@@ -194,16 +235,19 @@ def obtener_votos(soup):
     return 0
 
 
-def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posicion_cat, contexto_catalogo=""):
+def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posicion_cat, mes_obj, anio_obj, contexto_catalogo=""):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
         if r.status_code != 200:
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
+        # Filtro estricto por mes de estreno para descartar títulos de meses pasados
+        if not cumple_mes_estreno(soup, mes_obj, anio_obj):
+            return None
+
         titulo, es_serie, temporada = limpiar_titulo(soup)
 
-        # Solo aplica temporada desde catálogo si contiene mención explícita ("Temporada X", "TX", "Miniserie")
         if not temporada and contexto_catalogo:
             temp_cat = extraer_temporada(contexto_catalogo)
             if temp_cat:
@@ -235,7 +279,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
         m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
         anio_num = int(m_anio.group(1)) if m_anio else 0
 
-        # Filtro de actualidad: películas >= año-1; series >= año-2 (o anterior solo si marca temporada explícita)
         if not es_serie and anio_num < anio_minimo_peli:
             return None
         if es_serie and anio_num < anio_minimo_serie and not temporada:
@@ -254,7 +297,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
             return None
 
         votos = obtener_votos(soup)
-        # Descarta títulos minoritarios con pocos votos cuando el contador es visible
         if votos > 0 and votos < 100:
             return None
 
@@ -275,7 +317,6 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
                 if img_tag and img_tag.get("src"):
                     poster_url = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large")
 
-        # Puntuación ponderada: premia títulos de gran renombre (muchos votos + buena nota + destacados arriba)
         bonus_votos = min(votos / 1200.0, 1.2) if votos > 0 else 0.0
         bonus_portada = max(0.0, (15 - posicion_cat) * 0.03)
         score_ranking = round(nota + bonus_votos + bonus_portada, 3)
@@ -301,6 +342,7 @@ def obtener_detalles_ficha(url_ficha, anio_minimo_peli, anio_minimo_serie, posic
 def recopilar_candidatos():
     enviados = cargar_historial()
     candidatos = {}
+    mes_obj, anio_obj = obtener_mes_objetivo()
     anio_actual = datetime.now().year
     anio_minimo_peli = anio_actual - 1
     anio_minimo_serie = anio_actual - 2
@@ -324,7 +366,6 @@ def recopilar_candidatos():
                 vistos_plat.add(film_id)
                 posicion_cat = len(vistos_plat)
 
-                # Analiza los 40 primeros títulos de cada plataforma para tener margen suficiente para el Top 10
                 if posicion_cat > 40:
                     break
 
@@ -341,7 +382,10 @@ def recopilar_candidatos():
                     continue
 
                 time.sleep(0.45)
-                info = obtener_detalles_ficha(url_completa, anio_minimo_peli, anio_minimo_serie, posicion_cat, contexto_cat)
+                info = obtener_detalles_ficha(
+                    url_completa, anio_minimo_peli, anio_minimo_serie,
+                    posicion_cat, mes_obj, anio_obj, contexto_cat
+                )
                 if info:
                     info["id"] = film_id
                     info["plataformas"] = [plataforma]
@@ -356,7 +400,6 @@ def recopilar_candidatos():
     pelis = sorted([x for x in candidatos.values() if not x["es_serie"]], key=lambda x: x["score"], reverse=True)
     series = sorted([x for x in candidatos.values() if x["es_serie"]], key=lambda x: x["score"], reverse=True)
 
-    # Top 10 equilibrado: hasta 5 películas + hasta 5 series de mayor renombre y nota
     seleccion = pelis[:5] + series[:5]
     if len(seleccion) < 10:
         usados = {x["id"] for x in seleccion}
@@ -414,9 +457,8 @@ def main():
 
     borrar_mensajes_anteriores()
 
-    hoy = datetime.now()
-    mes_idx = (hoy.month - 2) % 12
-    nombre_mes = MESES_ES[mes_idx]
+    mes_obj, _ = obtener_mes_objetivo()
+    nombre_mes = MESES_ES[mes_obj - 1]
 
     mensajes_nuevos = []
 
@@ -481,4 +523,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
