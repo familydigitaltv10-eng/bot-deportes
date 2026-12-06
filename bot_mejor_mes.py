@@ -1,4 +1,3 @@
-
 import os
 import re
 import time
@@ -33,6 +32,10 @@ GENEROS_EXCLUIDOS = {
     "telefilm", "mediometraje", "cortometraje"
 }
 
+GENEROS_IGNORAR_ETIQUETA = {
+    "serie de tv", "miniserie de tv", "película de tv"
+}
+
 PAISES_EXCLUIDOS = {
     "india", "china", "corea del sur", "japón", "tailandia",
     "filipinas", "indonesia", "taiwán", "hong kong"
@@ -57,6 +60,20 @@ def guardar_historial(ids):
             f.write(f"{fid}\n")
 
 
+def limpiar_titulo(h1_tag):
+    if not h1_tag:
+        return "Sin título", False
+    es_serie = False
+    for span in h1_tag.find_all("span"):
+        txt_span = span.get_text(strip=True).lower()
+        if "serie" in txt_span:
+            es_serie = True
+        span.decompose()
+    titulo = h1_tag.get_text(" ", strip=True)
+    titulo = re.sub(r"\s+", " ", titulo).strip()
+    return titulo, es_serie
+
+
 def obtener_detalles_ficha(url_ficha):
     try:
         r = requests.get(url_ficha, headers=HEADERS, timeout=15)
@@ -64,9 +81,9 @@ def obtener_detalles_ficha(url_ficha):
             return None
         soup = BeautifulSoup(r.text, "html.parser")
 
-        # Título y año
+        # Título limpio y año
         h1 = soup.find("h1", id="main-title")
-        titulo = h1.get_text(strip=True) if h1 else "Sin título"
+        titulo, es_serie = limpiar_titulo(h1)
         anio_tag = soup.find("dd", itemprop="datePublished")
         anio = anio_tag.get_text(strip=True) if anio_tag else ""
 
@@ -80,7 +97,7 @@ def obtener_detalles_ficha(url_ficha):
         except ValueError:
             return None
 
-        if nota < 6.6:
+        if nota < 5.8:
             return None
 
         # País (filtro cine asiático/indio)
@@ -90,15 +107,18 @@ def obtener_detalles_ficha(url_ficha):
             if any(p in pais for p in PAISES_EXCLUIDOS):
                 return None
 
-        # Géneros
+        # Géneros limpios
         generos = []
         for g in soup.select("dd.card-genres a"):
             txt = g.get_text(strip=True)
-            if txt:
-                generos.append(txt)
-        generos_lower = {g.lower() for g in generos}
-        if generos_lower & GENEROS_EXCLUIDOS:
-            return None
+            if not txt:
+                continue
+            if txt.lower() in GENEROS_EXCLUIDOS:
+                return None
+            if txt.lower() in GENEROS_IGNORAR_ETIQUETA:
+                es_serie = True
+                continue
+            generos.append(txt)
 
         # Póster HD
         poster_url = None
@@ -114,10 +134,11 @@ def obtener_detalles_ficha(url_ficha):
 
         return {
             "titulo": titulo,
+            "es_serie": es_serie,
             "anio": anio,
             "nota": nota,
             "nota_str": nota_txt.replace(".", ","),
-            "generos": " · ".join(generos[:3]) if generos else "Cine / Serie",
+            "generos": " · ".join(generos[:3]) if generos else ("Serie" if es_serie else "Cine"),
             "poster": poster_url,
             "url": url_ficha
         }
@@ -148,7 +169,7 @@ def recopilar_candidatos():
                     continue
                 vistos_plat.add(film_id)
 
-                if len(vistos_plat) > 15:
+                if len(vistos_plat) > 30:
                     break
 
                 url_completa = f"https://www.filmaffinity.com/es/film{film_id}.html"
@@ -157,7 +178,7 @@ def recopilar_candidatos():
                         candidatos[film_id]["plataformas"].append(plataforma)
                     continue
 
-                time.sleep(0.6)
+                time.sleep(0.5)
                 info = obtener_detalles_ficha(url_completa)
                 if info:
                     info["id"] = film_id
@@ -169,6 +190,9 @@ def recopilar_candidatos():
             print(f"[ERROR] Plataforma {plataforma}: {e}")
 
     lista = sorted(candidatos.values(), key=lambda x: x["nota"], reverse=True)
+    top_altas = [x for x in lista if x["nota"] >= 6.3]
+    if len(top_altas) >= 5:
+        return top_altas[:5]
     return lista[:5]
 
 
@@ -182,7 +206,7 @@ def enviar_telegram_mensaje(texto):
         "disable_web_page_preview": True
     }
     r = requests.post(url, json=payload, timeout=15)
-    print("Cabecera Telegram:", r.status_code)
+    print("Mensaje Telegram:", r.status_code)
 
 
 def enviar_telegram_foto(poster_url, caption):
@@ -210,7 +234,6 @@ def main():
         return
 
     hoy = datetime.now()
-    # Si se ejecuta entre los días 1 y 3, muestra el mes anterior; si no, el actual
     if hoy.day <= 3:
         mes_idx = (hoy.month - 2) % 12
     else:
@@ -218,28 +241,31 @@ def main():
     nombre_mes = MESES_ES[mes_idx]
 
     cabecera = (
-        f"🏆 <b>TOP 5 · LO MEJOR DEL MES ({nombre_mes})</b>\n"
-        f"📅 <i>Las 5 joyas imprescindibles en streaming</i>\n\n"
-        f"Estas son las <b>5 películas y series mejor valoradas</b> entre las principales plataformas. "
-        f"Tu dosis mensual de cine y series que sí merecen la pena. 💉🎬"
+        f"🏆 <b>TOP 5 · LO MEJOR DE {nombre_mes}</b>\n"
+        f"🎬 <i>Selección imprescindible en streaming</i>\n\n"
+        f"Estas son las <b>5 películas y series mejor valoradas</b> del mes entre todas las plataformas. "
+        f"Tu dosis mensual de cine y series que sí merecen la pena. 💉🍿"
     )
     enviar_telegram_mensaje(cabecera)
     time.sleep(1.5)
 
-    medallas = ["🥇 #1", "🥈 #2", "🥉 #3", "4️⃣ #4", "5️⃣ #5"]
+    medallas = ["🥇 PUESTO #1", "🥈 PUESTO #2", "🥉 PUESTO #3", "4️⃣ PUESTO #4", "5️⃣ PUESTO #5"]
     nuevos_ids = []
 
     for idx, item in enumerate(top5):
         etiqueta = medallas[idx]
         anio_txt = f" ({item['anio']})" if item["anio"] and item["anio"] not in item["titulo"] else ""
+        tipo_txt = "Serie" if item["es_serie"] else "Película"
         plats = " / ".join(item["plataformas"])
 
         ficha = (
-            f"{etiqueta} · <b>{item['titulo'].upper()}{anio_txt}</b>\n"
-            f"⭐ <b>Nota FilmAffinity:</b> <code>{item['nota_str']}</code> / 10\n"
-            f"📺 <b>Disponible en:</b> {plats}\n"
+            f"<b>{etiqueta}</b>\n"
+            f"🎬 <b>{item['titulo']}</b>{anio_txt}\n"
+            f"🎞️ <b>Tipo:</b> {tipo_txt}\n"
+            f"📺 <b>Plataforma:</b> {plats}\n"
             f"🎭 <b>Género:</b> {item['generos']}\n"
-            f"🔗 <a href=\"{item['url']}\">Ver ficha completa en FilmAffinity</a>"
+            f"⭐ <b>Calificación:</b> {item['nota_str']}\n"
+            f"🔗 <a href=\"{item['url']}\">Ver ficha en FilmAffinity</a>"
         )
 
         if item["poster"]:
@@ -251,9 +277,9 @@ def main():
         time.sleep(1.5)
 
     guardar_historial(nuevos_ids)
-    print("Publicación mensual completada correctamente.")
+    print(f"Publicación completada con {len(nuevos_ids)} recomendaciones.")
 
 
 if __name__ == "__main__":
     main()
-  
+    
