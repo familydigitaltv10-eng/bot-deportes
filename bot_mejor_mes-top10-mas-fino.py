@@ -1,0 +1,684 @@
+import os
+import re
+import time
+import urllib.parse
+import requests
+from datetime import datetime
+from bs4 import BeautifulSoup
+
+# Configuración de Telegram desde los Secrets de GitHub
+BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "-1003017550533")
+THREAD_ID = 3129
+
+HISTORIAL_FILE = "recomendados_enviados.txt"
+MENSAJES_FILE = "mensajes_mejor_mes.txt"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "es-ES,es;q=0.9"
+}
+
+PLATAFORMAS = {
+    "Netflix": "https://www.filmaffinity.com/es/cat_new_netflix.html",
+    "Prime Video": "https://www.filmaffinity.com/es/cat_new_amazon.html",
+    "Max": "https://www.filmaffinity.com/es/cat_new_hbo.html",
+    "Disney+": "https://www.filmaffinity.com/es/cat_new_disney.html",
+    "Movistar Plus+": "https://www.filmaffinity.com/es/cat_new_movistar.html",
+    "Apple TV+": "https://www.filmaffinity.com/es/cat_new_apple_tv.html",
+    "SkyShowtime": "https://www.filmaffinity.com/es/cat_new_skyshowtime.html"
+}
+
+ALIASES_PLATAFORMA = {
+    "Netflix": ["netflix"],
+    "Prime Video": ["prime video", "amazon prime", "amazon"],
+    "Max": ["hbo max", "max", "hbo"],
+    "Disney+": ["disney+", "disney plus", "disney"],
+    "Movistar Plus+": ["movistar plus+", "movistar+", "movistar plus", "movistar"],
+    "Apple TV+": ["apple tv+", "apple tv plus", "apple tv"],
+    "SkyShowtime": ["skyshowtime", "sky showtime"]
+}
+
+FLIXPATROL_SLUGS = {
+    "Netflix": "netflix",
+    "Prime Video": "amazon-prime",
+    "Max": "hbo",
+    "Disney+": "disney",
+    "Apple TV+": "apple-tv",
+    "SkyShowtime": "skyshowtime"
+}
+
+GENEROS_EXCLUIDOS = {
+    "documental", "falso documental", "mockumentary", "spin-off",
+    "monólogo", "stand-up", "concierto", "reality", "telefilm",
+    "mediometraje", "cortometraje", "religión", "biblia",
+    "telenovela", "soap opera", "variedades"
+}
+
+GENEROS_IGNORAR_ETIQUETA = {
+    "serie de tv", "miniserie de tv", "película de tv"
+}
+
+PAISES_EXCLUIDOS = {
+    "india", "china", "corea del sur", "japón", "tailandia",
+    "filipinas", "indonesia", "taiwán", "hong kong", "turquía",
+    "egipto", "nigeria", "pakistán", "argentina",
+    "noruega", "suecia", "dinamarca", "finlandia", "islandia",
+    "bangladés", "irak", "irán", "israel", "líbano", "marruecos",
+    "colombia", "chile", "perú", "venezuela", "brasil"
+}
+
+MESES_ES = [
+    "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
+    "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"
+]
+
+ORDINALES_TEMP = {
+    "primera": "1", "segunda": "2", "tercera": "3", "cuarta": "4",
+    "quinta": "5", "sexta": "6", "séptima": "7", "octava": "8",
+    "novena": "9", "décima": "10", "undécima": "11", "duodécima": "12"
+}
+
+
+def obtener_mes_objetivo():
+    """Devuelve (mes, año) del mes recién terminado."""
+    hoy = datetime.now()
+    if hoy.month == 1:
+        return 12, hoy.year - 1
+    return hoy.month - 1, hoy.year
+
+
+def normalizar_titulo_clave(texto):
+    """Normaliza un título para cruzar popularidad de FlixPatrol con candidatos de FilmAffinity."""
+    if not texto:
+        return ""
+    limpio = re.sub(r"\([^)]*\)", "", texto.lower())
+    limpio = re.sub(r"[:\-–—·]+", " ", limpio)
+    limpio = re.sub(r"[^a-z0-9áéíóúñü\s]", "", limpio)
+    limpio = re.sub(r"\s+", " ", limpio).strip()
+    return limpio
+
+
+def cargar_historial():
+    if not os.path.exists(HISTORIAL_FILE):
+        return set()
+    with open(HISTORIAL_FILE, "r", encoding="utf-8") as f:
+        return {line.strip() for line in f if line.strip()}
+
+
+def guardar_historial(ids):
+    if not ids:
+        return
+    with open(HISTORIAL_FILE, "a", encoding="utf-8") as f:
+        for fid in ids:
+            f.write(f"{fid}\n")
+
+
+def borrar_mensajes_anteriores():
+    """Intenta borrar los mensajes del mes anterior sin detenerse si alguno supera el límite de 48h de Telegram."""
+    if not os.path.exists(MENSAJES_FILE):
+        return
+    with open(MENSAJES_FILE, "r", encoding="utf-8") as f:
+        msg_ids = [line.strip() for line in f if line.strip().isdigit()]
+
+    if not msg_ids:
+        return
+
+    print(f"Intentando borrar {len(msg_ids)} mensajes del mes anterior...")
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMessage"
+    for mid in msg_ids:
+        try:
+            r = requests.post(url, json={"chat_id": CHAT_ID, "message_id": int(mid)}, timeout=10)
+            if r.status_code == 200:
+                print(f"  Borrado msg {mid}: OK")
+            else:
+                print(f"  [OMITIDO] No se pudo borrar msg {mid} (HTTP {r.status_code}, probablemente >48h)")
+            time.sleep(0.3)
+        except Exception as e:
+            print(f"  [AVISO] Error al borrar msg {mid}: {e}")
+
+
+def guardar_mensajes_enviados(msg_ids):
+    if not msg_ids:
+        return
+    with open(MENSAJES_FILE, "w", encoding="utf-8") as f:
+        for mid in msg_ids:
+            if mid:
+                f.write(f"{mid}\n")
+
+
+def extraer_temporada(texto):
+    if not texto:
+        return ""
+    m = re.search(r"(?:temporada|temp\.?|season)\s*(\d{1,2})", texto, re.IGNORECASE)
+    if m:
+        return f"Temporada {m.group(1)}"
+    m_ord_num = re.search(r"\b(\d{1,2})[ªºa\.]?\s*temporada\b", texto, re.IGNORECASE)
+    if m_ord_num:
+        return f"Temporada {m_ord_num.group(1)}"
+    m_t = re.search(r"(?:\b|\()T(\d{1,2})(?:\b|\))", texto)
+    if m_t:
+        return f"Temporada {m_t.group(1)}"
+    m_ord = re.search(
+        r"\b(primera|segunda|tercera|cuarta|quinta|sexta|séptima|octava|novena|décima|undécima|duodécima)\s+temporada\b",
+        texto,
+        re.IGNORECASE
+    )
+    if m_ord:
+        num = ORDINALES_TEMP.get(m_ord.group(1).lower(), "")
+        if num:
+            return f"Temporada {num}"
+    if re.search(r"\bminiserie\b", texto, re.IGNORECASE):
+        return "Miniserie"
+    return ""
+
+
+def limpiar_titulo(soup):
+    h1_tag = soup.find("h1", id="main-title")
+    es_serie = False
+    temporada = ""
+
+    if h1_tag:
+        for span in list(h1_tag.find_all("span")):
+            txt_span = span.get_text(strip=True)
+            txt_lower = txt_span.lower()
+            if txt_lower in {"serie", "miniserie", "serie de tv", "miniserie de tv"} or ("serie" in txt_lower and len(txt_lower) < 18):
+                es_serie = True
+                if "miniserie" in txt_lower:
+                    temporada = "Miniserie"
+                span.decompose()
+        titulo = h1_tag.get_text(" ", strip=True)
+        titulo = re.sub(r"\s+", " ", titulo).strip()
+        if titulo:
+            temp_en_titulo = extraer_temporada(titulo)
+            if temp_en_titulo:
+                temporada = temp_en_titulo
+            return titulo, es_serie, temporada
+
+    meta_title = soup.find("meta", property="og:title")
+    if meta_title and meta_title.get("content"):
+        titulo = meta_title["content"].split("(")[0].strip()
+        if titulo:
+            return titulo, es_serie, temporada
+
+    return "Título no disponible", es_serie, temporada
+
+
+def obtener_votos(soup):
+    for selector in [
+        "#movie-rat-count",
+        '[itemprop="ratingCount"]',
+        ".rat-count",
+        "#rat-count-box"
+    ]:
+        tag = soup.select_one(selector)
+        if tag:
+            raw = tag.get("content") or tag.get_text(" ", strip=True)
+            txt = str(raw).replace(".", "").replace(",", "")
+            m = re.search(r"(\d+)", txt)
+            if m:
+                return int(m.group(1))
+    return 0
+
+
+def obtener_popularidad_flixpatrol(mes_obj, anio_obj):
+    """
+    Consulta los rankings mensuales de FlixPatrol en España para el mes objetivo
+    y devuelve un diccionario de títulos más vistos en España.
+    """
+    periodo = f"{anio_obj}-{mes_obj:02d}"
+    popularidad = {}
+    print(f"Consultando lo más visto en España el último mes en FlixPatrol ({periodo})...")
+
+    for plataforma, slug in FLIXPATROL_SLUGS.items():
+        url = f"https://flixpatrol.com/top10/{slug}/spain/{periodo}/"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=12)
+            if r.status_code != 200:
+                continue
+            soup = BeautifulSoup(r.text, "html.parser")
+
+            for fila in soup.select("table tr, div.card"):
+                texto_fila = fila.get_text(" ", strip=True)
+                if not texto_fila:
+                    continue
+                m_pos = re.match(r"^(\d{1,2})\b", texto_fila)
+                if not m_pos:
+                    continue
+                pos = int(m_pos.group(1))
+                if pos < 1 or pos > 10:
+                    continue
+
+                enlace = fila.select_one("a[href*='/title/']")
+                titulo_raw = enlace.get_text(" ", strip=True) if enlace else ""
+                clave = normalizar_titulo_clave(titulo_raw)
+                if not clave or len(clave) < 2:
+                    continue
+
+                es_serie_fp = None
+                tabla_padre = fila.find_parent(["table", "section", "div"])
+                if tabla_padre:
+                    heading = tabla_padre.find_previous(["h2", "h3", "h4"])
+                    if heading:
+                        h_txt = heading.get_text(" ", strip=True).lower()
+                        if any(w in h_txt for w in ("tv", "series", "show")):
+                            es_serie_fp = True
+                        elif "movie" in h_txt or "película" in h_txt:
+                            es_serie_fp = False
+
+                entry = popularidad.setdefault(
+                    clave,
+                    {
+                        "titulo_raw": titulo_raw,
+                        "mejor_puesto": pos,
+                        "plataformas": [],
+                        "es_serie": es_serie_fp,
+                        "puntos_fp": 0
+                    }
+                )
+                if pos < entry["mejor_puesto"]:
+                    entry["mejor_puesto"] = pos
+                entry["puntos_fp"] += (11 - pos)
+                if plataforma not in entry["plataformas"]:
+                    entry["plataformas"].append(plataforma)
+                if entry["es_serie"] is None and es_serie_fp is not None:
+                    entry["es_serie"] = es_serie_fp
+
+            time.sleep(0.25)
+        except Exception as e:
+            print(f"  [AVISO] FlixPatrol {plataforma}: {e}")
+
+    print(f"  Títulos detectados en rankings mensuales de España: {len(popularidad)}")
+    return popularidad
+
+
+def _buscar_fa_query(url_search, titulo):
+    try:
+        r = requests.get(url_search, headers=HEADERS, timeout=15)
+        if r.status_code != 200:
+            return None
+
+        m_direct = re.search(r"/es/film(\d+)\.html", r.url)
+        if m_direct:
+            return m_direct.group(1)
+
+        soup = BeautifulSoup(r.text, "html.parser")
+        clave_obj = normalizar_titulo_clave(titulo)
+        mejor_id = None
+        mejor_puntos = -1
+
+        for tarjeta in soup.select("div.se-it, div.movie-card, div.mc-right")[:8]:
+            a = tarjeta.select_one("a[href*='/es/film']")
+            if not a:
+                continue
+            m = re.search(r"/es/film(\d+)\.html", a.get("href", ""))
+            if not m:
+                continue
+            fid = m.group(1)
+            tit_card = normalizar_titulo_clave(a.get_text(" ", strip=True))
+
+            puntos = 0
+            if tit_card == clave_obj:
+                puntos += 5
+            elif clave_obj and (clave_obj in tit_card or tit_card in clave_obj):
+                puntos += 3
+
+            if puntos > mejor_puntos:
+                mejor_puntos = puntos
+                mejor_id = fid
+
+        return mejor_id if mejor_puntos >= 3 else None
+    except Exception:
+        return None
+
+
+def buscar_ficha_filmaffinity_por_titulo(titulo):
+    variantes = [titulo]
+    base = re.split(r"[:\-–—]", titulo)[0].strip()
+    if base and base.lower() != titulo.lower() and len(base) >= 3:
+        variantes.append(base)
+
+    for consulta in variantes:
+        q = urllib.parse.quote_plus(consulta)
+        url_search = f"https://www.filmaffinity.com/es/search.php?stext={q}&stype=title"
+        res_id = _buscar_fa_query(url_search, consulta)
+        if res_id:
+            return res_id
+    return None
+
+
+def obtener_detalles_ficha(url_ficha, anio_obj, puesto_fp=None, puntos_fp=0, plats_fp=None, forzar_es_serie=None):
+    try:
+        r = requests.get(url_ficha, headers=HEADERS, timeout=15)
+        if r.status_code != 200:
+            return None
+        soup = BeautifulSoup(r.text, "html.parser")
+
+        titulo, es_serie, temporada = limpiar_titulo(soup)
+        if forzar_es_serie is not None:
+            es_serie = forzar_es_serie
+
+        for g in soup.select("dd.card-genres a"):
+            txt = g.get_text(strip=True)
+            if not txt:
+                continue
+            txt_low = txt.lower()
+            if txt_low in GENEROS_EXCLUIDOS or any(ex in txt_low for ex in ("falso documental", "spin-off", "documental")):
+                return None
+            if txt_low in GENEROS_IGNORAR_ETIQUETA:
+                if forzar_es_serie is None:
+                    es_serie = True
+                if "miniserie" in txt_low and not temporada:
+                    temporada = "Miniserie"
+                continue
+
+        if es_serie and not temporada:
+            sinopsis_tag = soup.find("dd", itemprop="description")
+            if sinopsis_tag:
+                temporada = extraer_temporada(sinopsis_tag.get_text(" ", strip=True))
+
+        # Bloquear series de 7 o más temporadas
+        if es_serie and temporada:
+            m_t_num = re.search(r"(\d+)", temporada)
+            if m_t_num and int(m_t_num.group(1)) >= 7:
+                return None
+
+        anio_tag = soup.find("dd", itemprop="datePublished")
+        anio_str = anio_tag.get_text(strip=True) if anio_tag else ""
+        m_anio = re.search(r"(19\d{2}|20\d{2})", anio_str)
+        anio_num = int(m_anio.group(1)) if m_anio else 0
+
+        # Excluir países vetados (incluida Argentina)
+        pais_tag = soup.find("span", id="country-img")
+        if pais_tag and pais_tag.find("img"):
+            pais = pais_tag.find("img").get("alt", "").strip().lower()
+            if any(p in pais for p in PAISES_EXCLUIDOS):
+                return None
+
+        votos = obtener_votos(soup)
+        if votos > 0 and votos < 80 and not puesto_fp:
+            return None
+        if puesto_fp and puesto_fp > 7 and votos < 40:
+            return None
+        if nota > 0 and nota < 6.2:
+            return None
+
+        poster_url = None
+        img_box = soup.find("div", id="movie-main-image-container")
+        if img_box:
+            a_tag = img_box.find("a", class_="lightbox")
+            if a_tag and a_tag.get("href"):
+                href_p = a_tag["href"].strip()
+                if href_p.startswith("http"):
+                    poster_url = href_p
+                elif href_p.startswith("//"):
+                    poster_url = f"https:{href_p}"
+            else:
+                img_tag = img_box.find("img")
+                if img_tag and img_tag.get("src"):
+                    src_p = img_tag["src"].replace("-msmall", "-large").replace("-mmed", "-large").strip()
+                    if src_p.startswith("http"):
+                        poster_url = src_p
+                    elif src_p.startswith("//"):
+                        poster_url = f"https:{src_p}"
+
+        # Puntuación centrada en lo más visto en España el último mes
+        score_popularidad = round(
+            (puntos_fp * 1.0)
+            + ((11 - min(puesto_fp, 10)) * 2.0 if puesto_fp else 0.0)
+            + min(votos / 500.0, 4.0)
+            + (1.0 if anio_num == anio_obj else 0.0),
+            3
+        )
+
+        return {
+            "titulo": titulo,
+            "es_serie": es_serie,
+            "anio": str(anio_num) if anio_num else "",
+            "votos": votos,
+            "puesto_fp": puesto_fp,
+            "puntos_fp": puntos_fp,
+            "score": score_popularidad,
+            "poster": poster_url,
+            "url": url_ficha,
+            "plataformas": list(plats_fp) if plats_fp else ["Streaming"]
+        }
+    except Exception as e:
+        print(f"[ERROR] Ficha {url_ficha}: {e}")
+        return None
+
+
+def recopilar_top10_pelis_y_top10_series():
+    enviados = cargar_historial()
+    mes_obj, anio_obj = obtener_mes_objetivo()
+    popularidad_map = obtener_popularidad_flixpatrol(mes_obj, anio_obj)
+
+    pelis_candidatas = {}
+    series_candidatas = {}
+
+    # 1. Priorizar lo más visto en España el último mes desde FlixPatrol España
+    ordenados_fp = sorted(
+        popularidad_map.items(),
+        key=lambda kv: (-kv[1].get("puntos_fp", 0), kv[1]["mejor_puesto"])
+    )
+
+    for clave, datos in ordenados_fp:
+        if len(pelis_candidatas) >= 12 and len(series_candidatas) >= 12:
+            break
+        titulo_busqueda = datos["titulo_raw"]
+        time.sleep(0.35)
+        film_id = buscar_ficha_filmaffinity_por_titulo(titulo_busqueda)
+        if not film_id or film_id in enviados:
+            continue
+
+        time.sleep(0.35)
+        url_ficha = f"https://www.filmaffinity.com/es/film{film_id}.html"
+        info = obtener_detalles_ficha(
+            url_ficha,
+            anio_obj=anio_obj,
+            puesto_fp=datos["mejor_puesto"],
+            puntos_fp=datos.get("puntos_fp", 0),
+            plats_fp=datos.get("plataformas", []),
+            forzar_es_serie=datos.get("es_serie")
+        )
+        if not info:
+            continue
+        info["id"] = film_id
+        if info["es_serie"]:
+            if film_id not in series_candidatas:
+                series_candidatas[film_id] = info
+        else:
+            if film_id not in pelis_candidatas:
+                pelis_candidatas[film_id] = info
+
+    # 2. Completar desde catálogos de plataformas en FilmAffinity si faltan películas o series hasta llegar a 10 de cada
+    for plataforma, url_cat in PLATAFORMAS.items():
+        if len(pelis_candidatas) >= 10 and len(series_candidatas) >= 10:
+            break
+        try:
+            r = requests.get(url_cat, headers=HEADERS, timeout=15)
+            if r.status_code != 200:
+                continue
+            soup = BeautifulSoup(r.text, "html.parser")
+            vistos_plat = set()
+
+            for a in soup.select("a[href*='/es/film']"):
+                if len(pelis_candidatas) >= 10 and len(series_candidatas) >= 10:
+                    break
+                href = a.get("href", "")
+                m = re.search(r"/es/film(\d+)\.html", href)
+                if not m:
+                    continue
+                film_id = m.group(1)
+                if film_id in enviados or film_id in vistos_plat:
+                    continue
+                vistos_plat.add(film_id)
+                if len(vistos_plat) > 35:
+                    break
+
+                if film_id in pelis_candidatas or film_id in series_candidatas:
+                    continue
+
+                time.sleep(0.35)
+                url_ficha = f"https://www.filmaffinity.com/es/film{film_id}.html"
+                info = obtener_detalles_ficha(
+                    url_ficha,
+                    anio_obj=anio_obj,
+                    puesto_fp=None,
+                    puntos_fp=0,
+                    plats_fp=[plataforma],
+                    forzar_es_serie=None
+                )
+                if not info:
+                    continue
+                info["id"] = film_id
+                if info["es_serie"] and len(series_candidatas) < 12:
+                    series_candidatas[film_id] = info
+                elif not info["es_serie"] and len(pelis_candidatas) < 12:
+                    pelis_candidatas[film_id] = info
+
+        except Exception as e:
+            print(f"[ERROR] Plataforma {plataforma}: {e}")
+
+    top_pelis = sorted(pelis_candidatas.values(), key=lambda x: x["score"], reverse=True)[:10]
+    top_series = sorted(series_candidatas.values(), key=lambda x: x["score"], reverse=True)[:10]
+
+    print(f"Seleccionadas {len(top_pelis)} películas y {len(top_series)} series más vistas del último mes en España.")
+    return top_pelis, top_series
+
+
+def enviar_telegram_mensaje(texto):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    texto_seguro = (texto or "")[:4090]
+    payload = {
+        "chat_id": CHAT_ID,
+        "message_thread_id": THREAD_ID,
+        "text": texto_seguro,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=15)
+        data = r.json() if r.status_code == 200 else {}
+        msg_id = data.get("result", {}).get("message_id")
+        print("Mensaje Telegram:", r.status_code, "ID:", msg_id)
+        return msg_id
+    except Exception as e:
+        print(f"[ERROR] Excepción en sendMessage: {e}")
+        return None
+
+
+def enviar_album_posters(items, titulo_album):
+    """Envía los pósteres juntos como álbum (sendMediaGroup) en el hilo correspondiente."""
+    media = []
+    for idx, item in enumerate(items):
+        poster = item.get("poster")
+        if poster and poster.startswith("http"):
+            entrada = {
+                "type": "photo",
+                "media": poster,
+                "parse_mode": "HTML"
+            }
+            if idx == 0:
+                entrada["caption"] = titulo_album[:1020]
+            media.append(entrada)
+
+    if not media:
+        return []
+
+    ids_enviados = []
+    for inicio in range(0, len(media), 10):
+        lote = media[inicio:inicio + 10]
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMediaGroup"
+        payload = {
+            "chat_id": CHAT_ID,
+            "message_thread_id": THREAD_ID,
+            "media": lote
+        }
+        try:
+            r = requests.post(url, json=payload, timeout=25)
+            if r.status_code == 200:
+                data = r.json()
+                for msg in data.get("result", []):
+                    mid = msg.get("message_id")
+                    if mid:
+                        ids_enviados.append(mid)
+                print(f"Álbum pósteres enviado ({len(lote)} fotos): {r.status_code}")
+            else:
+                print(f"[AVISO] Fallo al enviar álbum ({r.status_code}): {r.text[:200]}")
+        except Exception as e:
+            print(f"[AVISO] Excepción al enviar álbum: {e}")
+        time.sleep(1.5)
+
+    return ids_enviados
+
+
+def construir_bloque_lista(items, encabezado_lista):
+    """Construye un bloque limpio con puesto, título y enlace a FilmAffinity debajo de cada uno."""
+    lineas = [encabezado_lista, ""]
+    for idx, item in enumerate(items, 1):
+        lineas.append(f"<b>{idx}.</b> <b>{item['titulo']}</b>")
+        lineas.append(f"🔗 <a href=\"{item['url']}\">Ver ficha en FilmAffinity</a>")
+        lineas.append("")
+    return "\n".join(lineas).strip()
+
+
+def main():
+    if not BOT_TOKEN:
+        raise RuntimeError("Falta TELEGRAM_BOT_TOKEN")
+
+    top_pelis, top_series = recopilar_top10_pelis_y_top10_series()
+    if not top_pelis and not top_series:
+        print("No se encontraron películas ni series para publicar.")
+        return
+
+    borrar_mensajes_anteriores()
+
+    mes_obj, anio_obj = obtener_mes_objetivo()
+    nombre_mes = MESES_ES[mes_obj - 1]
+    mensajes_nuevos = []
+    nuevos_ids = []
+
+    if top_pelis:
+        mid_alb_pelis = enviar_album_posters(
+            top_pelis,
+            f"🎬 <b>TOP {len(top_pelis)} PELÍCULAS MÁS VISTAS · {nombre_mes} {anio_obj}</b>"
+        )
+        mensajes_nuevos.extend(mid_alb_pelis)
+        time.sleep(1.5)
+
+        texto_pelis = construir_bloque_lista(
+            top_pelis,
+            f"🎬 <b>TOP {len(top_pelis)} PELÍCULAS MÁS VISTAS EN ESPAÑA ({nombre_mes})</b>"
+        )
+        mid_txt_pelis = enviar_telegram_mensaje(texto_pelis)
+        if mid_txt_pelis:
+            mensajes_nuevos.append(mid_txt_pelis)
+        nuevos_ids.extend(x["id"] for x in top_pelis if x.get("id"))
+        time.sleep(1.5)
+
+    if top_series:
+        mid_alb_series = enviar_album_posters(
+            top_series,
+            f"📺 <b>TOP {len(top_series)} SERIES MÁS VISTAS · {nombre_mes} {anio_obj}</b>"
+        )
+        mensajes_nuevos.extend(mid_alb_series)
+        time.sleep(1.5)
+
+        texto_series = construir_bloque_lista(
+            top_series,
+            f"📺 <b>TOP {len(top_series)} SERIES MÁS VISTAS EN ESPAÑA ({nombre_mes})</b>"
+        )
+        mid_txt_series = enviar_telegram_mensaje(texto_series)
+        if mid_txt_series:
+            mensajes_nuevos.append(mid_txt_series)
+        nuevos_ids.extend(x["id"] for x in top_series if x.get("id"))
+        time.sleep(1.5)
+
+    guardar_historial(nuevos_ids)
+    guardar_mensajes_enviados(mensajes_nuevos)
+    print(f"Publicación completada: {len(top_pelis)} películas, {len(top_series)} series y {len(mensajes_nuevos)} mensajes registrados.")
+
+
+if __name__ == "__main__":
+    main()
