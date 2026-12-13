@@ -9,7 +9,10 @@ ID_TEMA = 2693
 
 ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
-TOPE_MAX_SEMANA = 7
+ARCHIVO_HISTORIAL = "historial_estrenos.json"
+
+TOPE_PELIS = 10
+TOPE_SERIES = 10
 NOTA_MINIMA = 5.0
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
@@ -29,30 +32,57 @@ PAISES_PERMITIDOS = {"estados unidos", "españa", "reino unido", "francia", "ale
 PAISES_BLOQUEADOS = {"india", "corea", "turquía", "china", "japón", "tailandia", "indonesia", "filipinas", "vietnam", "malasia", "taiwán", "pakistán", "nigeria"}
 PAISES_TOP = {"estados unidos", "españa", "reino unido"}
 
-def cargar_ids_anteriores():
-    if os.path.exists(ARCHIVO_IDS):
+def extraer_film_id(url):
+    m = re.search(r"film(\d+)\.html", url)
+    return m.group(1) if m else url.strip().lower()
+
+def cargar_json_lista(ruta):
+    if os.path.exists(ruta):
         try:
-            with open(ARCHIVO_IDS, "r", encoding="utf-8") as f: return json.load(f)
-        except Exception: return []
+            with open(ruta, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
     return []
 
-def guardar_ids_anteriores(lista_ids):
-    with open(ARCHIVO_IDS, "w", encoding="utf-8") as f: json.dump(lista_ids, f)
+def guardar_json_lista(ruta, lista):
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(lista, f, ensure_ascii=False, indent=2)
 
 def apuntar_id_mensaje(nuevo_id):
-    ids = cargar_ids_anteriores()
+    ids = cargar_json_lista(ARCHIVO_IDS)
     if nuevo_id not in ids:
         ids.append(nuevo_id)
-        guardar_ids_anteriores(ids)
+        guardar_json_lista(ARCHIVO_IDS, ids)
 
 def limpiar_estrenos_anteriores():
-    ids_a_borrar = cargar_ids_anteriores()
-    if not ids_a_borrar: return
-    url_del = f"https://api.telegram.org/bot{TOKEN}/deleteMessages"
+    ids_a_borrar = cargar_json_lista(ARCHIVO_IDS)
+    if not ids_a_borrar:
+        print("ℹ️ No hay mensajes anteriores registrados para borrar.")
+        return
+
+    print(f"🗑️ Intentando eliminar {len(ids_a_borrar)} mensajes de la semana anterior...")
+    url_del_lote = f"https://api.telegram.org/bot{TOKEN}/deleteMessages"
+    url_del_uno = f"https://api.telegram.org/bot{TOKEN}/deleteMessage"
+
     for i in range(0, len(ids_a_borrar), 100):
-        try: requests.post(url_del, json={"chat_id": CHAT_ID, "message_ids": ids_a_borrar[i:i + 100]}, timeout=10)
-        except Exception: pass
-    guardar_ids_anteriores([])
+        lote = ids_a_borrar[i:i + 100]
+        try:
+            r = requests.post(url_del_lote, json={"chat_id": CHAT_ID, "message_ids": lote}, timeout=15)
+            if r.status_code == 200 and r.json().get("ok"):
+                print(f"  ✅ Lote eliminado ({len(lote)} mensajes).")
+            else:
+                print(f"  ⚠️ Falló borrado en lote ({r.text}). Probando uno a uno...")
+                for mid in lote:
+                    try:
+                        requests.post(url_del_uno, json={"chat_id": CHAT_ID, "message_id": mid}, timeout=10)
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"  ⚠️ Error borrando mensajes anteriores: {e}")
+
+    guardar_json_lista(ARCHIVO_IDS, [])
 
 def descubrir_urls_plataformas():
     urls_detectadas = {}
@@ -65,7 +95,8 @@ def descubrir_urls_plataformas():
                 if "cat_new_" in href or "cat_apple" in href:
                     full_url = href if href.startswith("http") else ("https://www.filmaffinity.com" + href if href.startswith("/") else "https://www.filmaffinity.com/es/" + href)
                     urls_detectadas[texto + " " + full_url.lower()] = full_url
-    except Exception: pass
+    except Exception:
+        pass
     resultado = []
     for plat in PLATAFORMAS_CONFIG:
         url_final = plat["fallback"]
@@ -74,7 +105,8 @@ def descubrir_urls_plataformas():
                 if clave in clave_menu:
                     url_final = url_menu
                     break
-            if url_final != plat["fallback"]: break
+            if url_final != plat["fallback"]:
+                break
         resultado.append((plat["nombre"], url_final))
     return resultado
 
@@ -83,22 +115,27 @@ def es_caratula_valida(url_img):
 
 def buscar_poster_espana(url_ficha):
     m_id = re.search(r"film(\d+)\.html", url_ficha)
-    if not m_id: return None
+    if not m_id:
+        return None
     try:
         r = requests.get(f"https://www.filmaffinity.com/es/movieimage.php?idfilm={m_id.group(1)}", headers=HEADERS, timeout=12)
-        if r.status_code != 200: return None
+        if r.status_code != 200:
+            return None
         soup = BeautifulSoup(r.text, "html.parser")
         for bloque in soup.select(".movie-img-wrapper, .poster-item, figure, div"):
             txt, img = bloque.get_text(" ", strip=True).lower(), bloque.find("img")
-            if not img: continue
+            if not img:
+                continue
             alt = (img.get("alt", "") + " " + img.get("title", "")).lower()
             if ("españa" in txt or "españa" in alt) and len(txt) < 120:
                 link_hd = bloque.find("a", href=re.compile(r"pics\.filmaffinity\.com"))
-                if link_hd and es_caratula_valida(link_hd.get("href", "").strip()): return link_hd["href"].strip()
+                if link_hd and es_caratula_valida(link_hd.get("href", "").strip()):
+                    return link_hd["href"].strip()
                 src = (img.get("src") or img.get("data-src") or "").strip()
                 if "pics.filmaffinity.com" in src and es_caratula_valida(src):
                     return re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
-    except Exception: pass
+    except Exception:
+        pass
     return None
 
 def extraer_pais(soup):
@@ -114,14 +151,16 @@ def analizar_generos(soup):
     todos = []
     for a in soup.select('span[itemprop="genre"] a, dd.card-genres a'):
         g = " ".join(a.get_text(" ", strip=True).split())
-        if g and g not in todos: todos.append(g)
+        if g and g not in todos:
+            todos.append(g)
     for dt in soup.select("dl.movie-info dt"):
         if "género" in dt.get_text(strip=True).lower():
             dd = dt.find_next_sibling("dd")
             if dd:
                 for a in dd.find_all("a"):
                     g = " ".join(a.get_text(" ", strip=True).split())
-                    if g and g not in todos: todos.append(g)
+                    if g and g not in todos:
+                        todos.append(g)
             break
     ignorar_mostrar = {"serie de tv", "miniserie", "tv series"}
     visibles = [g for g in todos if g.lower() not in ignorar_mostrar][:2]
@@ -188,27 +227,43 @@ def obtener_detalles_ficha(url_ficha, titulo_listado, ahora_espana, pista_nueva_
         caratula = buscar_poster_espana(url_ficha)
         if not es_caratula_valida(caratula):
             link_p = soup.select_one("#movie-main-image-container a.lightbox")
-            if link_p and es_caratula_valida(link_p.get("href", "").strip()): caratula = link_p["href"].strip()
+            if link_p and es_caratula_valida(link_p.get("href", "").strip()):
+                caratula = link_p["href"].strip()
         if not es_caratula_valida(caratula):
             img_tag = soup.select_one("#movie-main-image-container img")
             if img_tag:
                 src = (img_tag.get("src") or img_tag.get("data-src") or "").strip()
-                if es_caratula_valida(src): caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
+                if es_caratula_valida(src):
+                    caratula = re.sub(r"-(msmall|mmed|mtiny|normal)\.jpg", "-large.jpg", src)
         if not es_caratula_valida(caratula):
             print(f"  [DESCARTADO] {titulo_real or titulo_listado} -> Sin carátula válida")
             return None
 
-        return {"titulo_real": titulo_real, "caratula": caratula, "anio": anio, "anio_max": anio_max, "nota": nota, "votos": votos, "pais": pais, "es_serie": es_serie, "tipo": tipo_texto, "generos": generos_str}
+        return {
+            "titulo_real": titulo_real,
+            "caratula": caratula,
+            "anio": anio,
+            "anio_max": anio_max,
+            "nota": nota,
+            "votos": votos,
+            "pais": pais,
+            "es_serie": es_serie,
+            "tipo": tipo_texto,
+            "generos": generos_str
+        }
     except Exception as e:
         print(f"  [DESCARTADO] {titulo_listado} -> Error: {e}")
         return None
 
 def nota_a_float(nota_str):
-    if not nota_str: return None
-    try: return float(nota_str.replace(",", "."))
-    except ValueError: return None
+    if not nota_str:
+        return None
+    try:
+        return float(nota_str.replace(",", "."))
+    except ValueError:
+        return None
 
-def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana):
+def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana, historial_ids, vistos_globales):
     print(f"\n=== Analizando {nombre_plat} ({url_plataforma}) ===")
     try:
         r = requests.get(url_plataforma, headers=HEADERS, timeout=15)
@@ -217,27 +272,41 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana):
             return []
         soup = BeautifulSoup(r.text, "html.parser")
 
-        candidatos, vistos = [], set()
+        candidatos = []
         for a in soup.select('a[href*="/es/film"]'):
             titulo = " ".join(a.get_text(" ", strip=True).split())
-            if not titulo or len(titulo) < 2: continue
+            if not titulo or len(titulo) < 2:
+                continue
             href = a.get("href", "").strip()
-            if not href.startswith("http"): href = "https://www.filmaffinity.com" + href
-            if href in vistos: continue
-            vistos.add(href)
+            if not href.startswith("http"):
+                href = "https://www.filmaffinity.com" + href
+
+            film_id = extraer_film_id(href)
+            if film_id in historial_ids:
+                continue
+            if film_id in vistos_globales:
+                continue
+            vistos_globales.add(film_id)
 
             cont = a.find_parent(["div", "li", "article"])
             txt_cont = cont.get_text(" ", strip=True).lower() if cont else ""
             pista_temp = bool(re.search(r"\b(temporada|temp\.|t\d+|nuevos episodios|parte \d+)\b", txt_cont))
 
-            candidatos.append({"titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(), "url": href, "pista_temp": pista_temp})
-            if len(candidatos) >= 20: break
+            candidatos.append({
+                "film_id": film_id,
+                "titulo": re.sub(r"\s*\((19|20)\d{2}\)\s*$", "", titulo).strip(),
+                "url": href,
+                "pista_temp": pista_temp
+            })
+            if len(candidatos) >= 20:
+                break
 
-        print(f"  Candidatos encontrados en listado: {len(candidatos)}")
+        print(f"  Candidatos nuevos encontrados: {len(candidatos)}")
         validos = []
         for idx, cand in enumerate(candidatos):
             det = obtener_detalles_ficha(cand["url"], cand["titulo"], ahora_espana, cand["pista_temp"])
-            if not det: continue
+            if not det:
+                continue
 
             val_nota = nota_a_float(det["nota"])
             es_top = any(p in det["pais"] for p in PAISES_TOP)
@@ -251,28 +320,36 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana):
             nombre = re.sub(r"\s*\((serie de tv|miniserie|tv series|tv)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
             print(f"  [OK] {tit_anio} | {det['tipo']} | Nota: {det['nota'] or 'Sin votos'} | Score: {score}")
-            validos.append({"titulo": tit_anio, "url": cand["url"], "caratula": det["caratula"], "nota": det["nota"], "tipo": det["tipo"], "generos": det["generos"], "score": score})
+            validos.append({
+                "film_id": cand["film_id"],
+                "plataforma": nombre_plat,
+                "titulo": tit_anio,
+                "url": cand["url"],
+                "caratula": det["caratula"],
+                "nota": det["nota"],
+                "tipo": det["tipo"],
+                "es_serie": det["es_serie"],
+                "generos": det["generos"],
+                "score": score
+            })
             time.sleep(0.3)
 
-        validos.sort(key=lambda x: x["score"], reverse=True)
-        elegidos = validos[:TOPE_MAX_SEMANA]
-        if len(validos) > TOPE_MAX_SEMANA:
-            for sobra in validos[TOPE_MAX_SEMANA:]:
-                print(f"  [DESCARTADO] {sobra['titulo']} -> Fuera del Top {TOPE_MAX_SEMANA} (Score: {sobra['score']})")
-        return elegidos
+        return validos
     except Exception as e:
         print(f"  [ERROR] Excepción en {nombre_plat}: {e}")
         return []
 
-def enviar_tarjeta_telegram(plataforma, item):
-    if not item.get("caratula"): return False
+def enviar_tarjeta_telegram(item):
+    if not item.get("caratula"):
+        return False
     nota_texto = item.get("nota") if item.get("nota") else "Sin votos aún"
     lineas = [
-        f"📺 <b>{plataforma}</b>",
+        f"📺 <b>{item['plataforma']}</b>",
         f"🎬 <b>{item['titulo']}</b>",
         f"🎞️ <b>Tipo:</b> {item.get('tipo', 'Película')}"
     ]
-    if item.get("generos"): lineas.append(f"🎭 <b>Género:</b> {item['generos']}")
+    if item.get("generos"):
+        lineas.append(f"🎭 <b>Género:</b> {item['generos']}")
     lineas.append(f"⭐ <b>Calificación:</b> {nota_texto}")
     lineas.append(f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a>")
     caption = "\n".join(lineas)
@@ -281,7 +358,12 @@ def enviar_tarjeta_telegram(plataforma, item):
         if r_img.status_code != 200 or len(r_img.content) <= 1000:
             print(f"  [ERROR ENVÍO] {item['titulo']} -> Imagen inválida (HTTP {r_img.status_code}, {len(r_img.content)} bytes)")
             return False
-        r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "caption": caption[:1020], "parse_mode": "HTML"}, files={"photo": ("poster.jpg", r_img.content, "image/jpeg")}, timeout=20)
+        r = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+            data={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "caption": caption[:1020], "parse_mode": "HTML"},
+            files={"photo": ("poster.jpg", r_img.content, "image/jpeg")},
+            timeout=20
+        )
         if r.status_code == 200 and r.json().get("ok"):
             apuntar_id_mensaje(r.json()["result"]["message_id"])
             return True
@@ -300,34 +382,43 @@ if __name__ == "__main__":
                 print(f"Semana {semana_control} ya publicada. Salida.")
                 sys.exit(0)
 
-    resultados_totales = []
+    historial_lista = cargar_json_lista(ARCHIVO_HISTORIAL)
+    historial_ids = set(historial_lista)
+    vistos_globales = set()
+
+    todos_los_validos = []
     for nombre_plat, url_plat in descubrir_urls_plataformas():
-        items = extraer_estrenos_plataforma(nombre_plat, url_plat, ahora_espana)
-        if items: resultados_totales.append((nombre_plat, items))
-    if not resultados_totales:
-        print("No se encontraron estrenos válidos en ninguna plataforma.")
+        items = extraer_estrenos_plataforma(nombre_plat, url_plat, ahora_espana, historial_ids, vistos_globales)
+        todos_los_validos.extend(items)
+
+    peliculas = sorted([x for x in todos_los_validos if not x["es_serie"]], key=lambda x: x["score"], reverse=True)[:TOPE_PELIS]
+    series = sorted([x for x in todos_los_validos if x["es_serie"]], key=lambda x: x["score"], reverse=True)[:TOPE_SERIES]
+
+    orden_plataformas = {p["nombre"]: i for i, p in enumerate(PLATAFORMAS_CONFIG)}
+    seleccion_final = sorted(peliculas + series, key=lambda x: (orden_plataformas.get(x["plataforma"], 99), -x["score"]))
+
+    if not seleccion_final:
+        print("No se encontraron estrenos nuevos válidos en ninguna plataforma.")
         sys.exit(0)
 
     limpiar_estrenos_anteriores()
+
     cabecera = f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n━━━━━━━━━━━━━━━━━━━━\n📆 {ahora_espana.strftime('%d/%m/%Y')}"
-    r_cab = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cabecera, "parse_mode": "HTML"}, timeout=10)
-    if r_cab.status_code == 200 and r_cab.json().get("ok"): apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
+    r_cab = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cabecera, "parse_mode": "HTML"},
+        timeout=10
+    )
+    if r_cab.status_code == 200 and r_cab.json().get("ok"):
+        apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
 
-    total_publicados, apps_activas = 0, 0
-    for nombre_app, items in resultados_totales:
-        enviados_app = 0
-        for item in items:
-            if enviar_tarjeta_telegram(nombre_app, item):
-                total_publicados += 1
-                enviados_app += 1
-            time.sleep(1.2)
-        if enviados_app > 0: apps_activas += 1
+    pelis_enviadas, series_enviadas = 0, 0
+    plataformas_activas = set()
 
-    if total_publicados > 0:
-        cierre = f"📌 <b>Resumen semanal:</b> {total_publicados} estrenos destacados en {apps_activas} plataformas."
-        r_fin = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cierre, "parse_mode": "HTML"}, timeout=10)
-        if r_fin.status_code == 200 and r_fin.json().get("ok"): apuntar_id_mensaje(r_fin.json()["result"]["message_id"])
-
-    with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f: f.write(semana_control)
-    print("¡Estrenos publicados con éxito!")
-            
+    for item in seleccion_final:
+        if enviar_tarjeta_telegram(item):
+            if item["es_serie"]:
+                series_enviadas += 1
+            else:
+                pelis_enviadas += 1
+            plataformas_ac
