@@ -27,11 +27,11 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bot_estrenos.py
 
-      - name: Guardar control e IDs de estrenos
+      - name: Guardar control, IDs e historial de estrenos
         run: |
           git config --global user.name "Bot Estrenos"
           git config --global user.email "bot@users.noreply.github.com"
-          git add ultimo_envio_estrenos.txt mensajes_estrenos.json || true
-          git commit -m "Actualizar control e IDs estrenos" || exit 0
+          git add ultimo_envio_estrenos.txt mensajes_estrenos.json historial_estrenos.json || true
+          git commit -m "Actualizar control, IDs e historial de estrenos" || exit 0
           git push
           
