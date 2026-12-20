@@ -335,5 +335,110 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana, histo
             time.sleep(0.3)
 
         return validos
-    except Exception as e:
+        except Exception as e:
         print(f"  [ERROR] Excepción en {nombre_plat}: {e}")
+        return []
+
+def enviar_tarjeta_telegram(item):
+    if not item.get("caratula"):
+        return False
+    nota_texto = item.get("nota") if item.get("nota") else "Sin votos aún"
+    lineas = [
+        f"📺 <b>{item['plataforma']}</b>",
+        f"🎬 <b>{item['titulo']}</b>",
+        f"🎞️ <b>Tipo:</b> {item.get('tipo', 'Película')}"
+    ]
+    if item.get("generos"):
+        lineas.append(f"🎭 <b>Género:</b> {item['generos']}")
+    lineas.append(f"⭐ <b>Calificación:</b> {nota_texto}")
+    lineas.append(f"🔗 <a href='{item['url']}'>Ver ficha en FilmAffinity</a>")
+    caption = "\n".join(lineas)
+    try:
+        r_img = requests.get(item["caratula"], headers=HEADERS, timeout=15)
+        if r_img.status_code != 200 or len(r_img.content) <= 1000:
+            print(f"  [ERROR ENVÍO] {item['titulo']} -> Imagen inválida (HTTP {r_img.status_code}, {len(r_img.content)} bytes)")
+            return False
+        r = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+            data={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "caption": caption[:1020], "parse_mode": "HTML"},
+            files={"photo": ("poster.jpg", r_img.content, "image/jpeg")},
+            timeout=20
+        )
+        if r.status_code == 200 and r.json().get("ok"):
+            apuntar_id_mensaje(r.json()["result"]["message_id"])
+            return True
+        else:
+            print(f"  [ERROR TELEGRAM] {item['titulo']} -> {r.text}")
+    except Exception as e:
+        print(f"  [ERROR ENVÍO] {item['titulo']} -> {e}")
+    return False
+
+if __name__ == "__main__":
+    ahora_espana = datetime.now(ZoneInfo("Europe/Madrid"))
+    semana_control = ahora_espana.strftime("%Y-W%W")
+    if os.path.exists(ARCHIVO_CONTROL):
+        with open(ARCHIVO_CONTROL, "r", encoding="utf-8") as f:
+            if f.read().strip() == semana_control:
+                print(f"Semana {semana_control} ya publicada. Salida.")
+                sys.exit(0)
+
+    historial_lista = cargar_json_lista(ARCHIVO_HISTORIAL)
+    historial_ids = set(historial_lista)
+    vistos_globales = set()
+
+    todos_los_validos = []
+    for nombre_plat, url_plat in descubrir_urls_plataformas():
+        items = extraer_estrenos_plataforma(nombre_plat, url_plat, ahora_espana, historial_ids, vistos_globales)
+        todos_los_validos.extend(items)
+
+    peliculas = sorted([x for x in todos_los_validos if not x["es_serie"]], key=lambda x: x["score"], reverse=True)[:TOPE_PELIS]
+    series = sorted([x for x in todos_los_validos if x["es_serie"]], key=lambda x: x["score"], reverse=True)[:TOPE_SERIES]
+
+    orden_plataformas = {p["nombre"]: i for i, p in enumerate(PLATAFORMAS_CONFIG)}
+    seleccion_final = sorted(peliculas + series, key=lambda x: (orden_plataformas.get(x["plataforma"], 99), -x["score"]))
+
+    if not seleccion_final:
+        print("No se encontraron estrenos nuevos válidos en ninguna plataforma.")
+        sys.exit(0)
+
+    limpiar_estrenos_anteriores()
+
+    cabecera = f"🍿 <b>ESTRENOS DESTACADOS DE LA SEMANA</b> 🎬\n━━━━━━━━━━━━━━━━━━━━\n📆 {ahora_espana.strftime('%d/%m/%Y')}"
+    r_cab = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cabecera, "parse_mode": "HTML"},
+        timeout=10
+    )
+    if r_cab.status_code == 200 and r_cab.json().get("ok"):
+        apuntar_id_mensaje(r_cab.json()["result"]["message_id"])
+
+    pelis_enviadas, series_enviadas = 0, 0
+    plataformas_activas = set()
+
+    for item in seleccion_final:
+        if enviar_tarjeta_telegram(item):
+            if item["es_serie"]:
+                series_enviadas += 1
+            else:
+                pelis_enviadas += 1
+            plataformas_activas.add(item["plataforma"])
+            if item["film_id"] not in historial_ids:
+                historial_ids.add(item["film_id"])
+                historial_lista.append(item["film_id"])
+        time.sleep(1.2)
+
+    total_publicados = pelis_enviadas + series_enviadas
+    if total_publicados > 0:
+        guardar_json_lista(ARCHIVO_HISTORIAL, historial_lista)
+        cierre = f"📌 <b>Resumen semanal:</b> {pelis_enviadas} películas y {series_enviadas} series en {len(plataformas_activas)} plataformas."
+        r_fin = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+            json={"chat_id": CHAT_ID, "message_thread_id": int(ID_TEMA), "text": cierre, "parse_mode": "HTML"},
+            timeout=10
+        )
+        if r_fin.status_code == 200 and r_fin.json().get("ok"):
+            apuntar_id_mensaje(r_fin.json()["result"]["message_id"])
+
+        with open(ARCHIVO_CONTROL, "w", encoding="utf-8") as f:
+            f.write(semana_control)
+        print(f"¡Estrenos publicados con éxito! ({pelis_enviadas} pelis, {series_enviadas} series)")
