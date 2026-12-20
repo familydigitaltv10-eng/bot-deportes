@@ -415,11 +415,16 @@ if __name__ == "__main__":
     pelis_enviadas, series_enviadas = 0, 0
     plataformas_activas = set()
 
-    for item in seleccion_final:
+        for item in seleccion_final:
         if enviar_tarjeta_telegram(item):
             if item["es_serie"]:
                 series_enviadas += 1
             else:
                 pelis_enviadas += 1
-                        plataformas_activas.add(item["plataforma"])
+            plataformas_activas.add(item["plataforma"])
+            if item["film_id"] not in historial_ids:
+                historial_ids.add(item["film_id"])
+                historial_lista.append(item["film_id"])
+        time.sleep(1.2)
+            
                 
