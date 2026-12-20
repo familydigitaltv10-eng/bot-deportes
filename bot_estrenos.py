@@ -313,7 +313,7 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana, histo
             es_top = any(p in det["pais"] for p in PAISES_TOP)
             es_nuevo = det["anio_max"] >= ahora_espana.year
 
-                        if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 20:
+            if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 20:
                 print(f"  [DESCARTADO] {det['titulo_real']} -> Nota baja ({det['nota']} con {det['votos']} votos)")
                 continue
 
