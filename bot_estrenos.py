@@ -11,9 +11,10 @@ ARCHIVO_CONTROL = "ultimo_envio_estrenos.txt"
 ARCHIVO_IDS = "mensajes_estrenos.json"
 ARCHIVO_HISTORIAL = "historial_estrenos.json"
 
-TOPE_PELIS = 10
-TOPE_SERIES = 10
-NOTA_MINIMA = 5.0
+TOPE_PELIS = 5
+TOPE_SERIES = 5
+NOTA_MINIMA = 6.0
+
 URL_BASE_FA = "https://www.filmaffinity.com/es/cat_new_netflix.html"
 
 PLATAFORMAS_CONFIG = [
@@ -312,11 +313,14 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana, histo
             es_top = any(p in det["pais"] for p in PAISES_TOP)
             es_nuevo = det["anio_max"] >= ahora_espana.year
 
-            if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 50 and not (es_nuevo and es_top):
+                        if val_nota is not None and val_nota < NOTA_MINIMA and det["votos"] >= 20:
                 print(f"  [DESCARTADO] {det['titulo_real']} -> Nota baja ({det['nota']} con {det['votos']} votos)")
                 continue
 
-            score = (4500 if es_nuevo else 0) + (1500 if es_top else 0) + min(det["votos"], 2500) + int((val_nota or 6.5) * 60) - (idx * 120)
+            bonus_votos = min(det["votos"], 10000) * 2
+            penalizacion_desconocida = -3000 if det["votos"] < 50 else 0
+            score = bonus_votos + penalizacion_desconocida + (2000 if es_nuevo else 0) + (1500 if es_top else 0) + int((val_nota or 5.5) * 300) - (idx * 80)
+
             nombre = re.sub(r"\s*\((serie de tv\vert{}miniserie\vert{}tv series\vert{}tv)\)\s*", "", (det["titulo_real"] or cand["titulo"]), flags=re.I).strip()
             tit_anio = f"{nombre} ({det['anio']})" if det["anio"] else nombre
             print(f"  [OK] {tit_anio} | {det['tipo']} | Nota: {det['nota'] or 'Sin votos'} | Score: {score}")
