@@ -335,7 +335,7 @@ def extraer_estrenos_plataforma(nombre_plat, url_plataforma, ahora_espana, histo
             time.sleep(0.3)
 
         return validos
-        except Exception as e:
+    except Exception as e:
         print(f"  [ERROR] Excepción en {nombre_plat}: {e}")
         return []
 
