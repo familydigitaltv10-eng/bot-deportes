@@ -421,4 +421,5 @@ if __name__ == "__main__":
                 series_enviadas += 1
             else:
                 pelis_enviadas += 1
-            plataformas_ac
+                        plataformas_activas.add(item["plataforma"])
+                
